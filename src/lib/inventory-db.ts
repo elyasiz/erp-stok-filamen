@@ -3,6 +3,7 @@ import "server-only";
 import { neon } from "@neondatabase/serverless";
 import { ensureAuditSchema } from "./audit-db";
 import type { Actor } from "./account-types";
+import { ensureUsageSchema } from "./usage-db";
 
 export const inventoryStatuses = ["AVAILABLE", "IN_USE", "NEEDS_WEIGHING", "LOW_STOCK", "EMPTY", "DAMAGED", "INACTIVE"] as const;
 export const packagingTypes = ["WITH_SPOOL", "REFILL"] as const;
@@ -21,6 +22,27 @@ export type InventoryInput = {
   unitCost: number;
   supplier: string;
 };
+
+export type StockGramCorrection = {
+  remainingGrams: number;
+  expectedRemainingGrams: number;
+  reason: string;
+};
+
+export function parseStockGramCorrection(value: unknown): StockGramCorrection {
+  if (!value || typeof value !== "object") throw new Error("Data koreksi gram tidak valid.");
+  const input = value as Record<string, unknown>;
+  for (const field of ["remainingGrams", "expectedRemainingGrams"] as const) {
+    const amount = input[field];
+    if (typeof amount !== "number" || !Number.isFinite(amount) || amount < 0 || amount > 100000 || Math.abs(amount * 100 - Math.round(amount * 100)) > 0.000001) {
+      throw new Error("Gram harus berupa angka 0–100.000, maksimal 2 angka desimal.");
+    }
+  }
+  const reason = typeof input.reason === "string" ? input.reason.trim() : "";
+  if (reason.length < 3 || reason.length > 500) throw new Error("Isi alasan koreksi, 3–500 karakter.");
+  if (input.remainingGrams === input.expectedRemainingGrams) throw new Error("Tidak ada perubahan gram.");
+  return { remainingGrams: input.remainingGrams as number, expectedRemainingGrams: input.expectedRemainingGrams as number, reason };
+}
 
 type InventoryRow = {
   id: string;
@@ -165,6 +187,53 @@ export async function updateInventoryItem(id: string, input: InventoryInput, act
     ) select changed.* from changed, logged
   `;
   return rows[0] ? mapRow(rows[0] as InventoryRow) : null;
+}
+
+export async function correctStockGrams(id: string, input: StockGramCorrection, actor: Actor) {
+  if (actor.role !== "OWNER") throw new Error("FORBIDDEN");
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) throw new Error("Identitas filamen tidak valid.");
+  const validated = parseStockGramCorrection(input);
+  await ensureSchema();
+  await ensureUsageSchema();
+  const sql = getSql();
+  // Balance comparison and row lock prevent an old form from overwriting newer usage.
+  // Write the adjustment and its audit record together, preserving historical sessions.
+  const rows = await sql`
+    with previous as (
+      select * from inventory_items where id = ${id} for update
+    ), eligible as (
+      select p.* from previous p
+      where p.remaining_grams = ${validated.expectedRemainingGrams}
+        and p.status not in ('IN_USE', 'NEEDS_WEIGHING')
+        and not exists (
+          select 1 from usage_session_items item join usage_sessions session on session.id = item.session_id
+          where item.inventory_item_id = p.id and (session.status = 'ACTIVE' or item.measurement_status = 'PENDING')
+        )
+    ), changed as (
+      update inventory_items inv
+      set remaining_grams = ${validated.remainingGrams},
+        status = case
+          when p.status in ('DAMAGED', 'INACTIVE') then p.status
+          when ${validated.remainingGrams}::numeric = 0 then 'EMPTY'
+          when ${validated.remainingGrams}::numeric < 500 then 'LOW_STOCK'
+          else 'AVAILABLE'
+        end,
+        updated_at = now()
+      from eligible p where inv.id = p.id
+      returning inv.*
+    ), logged as (
+      insert into audit_events(id, actor_user_id, actor_name, action, entity_type, entity_id, reason, before_data, after_data)
+      select ${crypto.randomUUID()}, ${actor.id}, ${actor.name}, 'STOCK_GRAMS_CORRECTED', 'inventory', c.id::text,
+        ${validated.reason}, to_jsonb(p), to_jsonb(c)
+      from changed c join previous p on p.id = c.id returning id
+    ) select changed.* from changed, logged
+  `;
+  if (rows[0]) return mapRow(rows[0] as InventoryRow);
+  const current = await getInventoryItem(id);
+  if (!current) throw new Error("STOCK_NOT_FOUND");
+  if (current.status === "IN_USE") throw new Error("STOCK_IN_USE");
+  if (current.status === "NEEDS_WEIGHING") throw new Error("STOCK_NEEDS_WEIGHING");
+  throw new Error("STOCK_CORRECTION_CONFLICT");
 }
 
 export async function deleteInventoryItem(id: string, actor: Actor, reason: string) {

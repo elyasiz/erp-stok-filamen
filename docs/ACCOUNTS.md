@@ -35,6 +35,8 @@ Peran dan status Owner dilindungi agar akses pengelolaan tetap tersedia. Owner d
 
 ## Koreksi gram penggunaan
 
+Untuk salah input **sisa stok**, Owner / Super Admin dapat membuka **Stok filamen → Koreksi gram** pada baris atau detail unit. Masukkan sisa gram yang benar (maksimal 2 desimal) dan alasan. Form menampilkan saldo lama serta selisih sebelum disimpan. Sistem otomatis menyesuaikan status Tersedia/Hampir habis/Habis, mempertahankan status Rusak/Nonaktif, dan merekam perubahan di **Aktivitas pengguna**. Form yang memakai saldo lama akan ditolak bila stok sudah berubah. Sesi aktif harus diselesaikan dahulu; unit yang perlu ditimbang diarahkan ke **Verifikasi gram**. Koreksi sisa stok tidak mengubah angka historis pada sesi yang sudah selesai.
+
 - Koreksi hanya tersedia untuk sesi yang sudah selesai. Selama sesi masih aktif, angka dapat diperbaiki sebelum finalisasi.
 - Coach mengajukan koreksi dari detail **Penggunaan saya**. Permintaan tidak langsung mengubah stok.
 - Owner dan Admin dapat mengoreksi langsung dari detail laporan, serta menyetujui atau menolak permintaan Coach melalui **Koreksi penggunaan**.
