@@ -124,6 +124,28 @@ test("ownership applies to barcode lookup, detail, completion, and personal hist
   await assert.rejects(usage.completeUsageSession(session.id,input,coach),/USAGE_ALREADY_COMPLETED/);
   const events=await load("audit-db").listAuditEvents(); assert.ok(events.some(event=>event.action==="USAGE_STARTED" && event.actorName===root.user.name)); assert.ok(events.some(event=>event.action==="USAGE_COMPLETED" && event.actorName===coach.name));
 });
+test("Super Admin corrects used grams from personal usage detail and updates the balance and audit", async () => {
+  const root = await owner(), item = await stock(root.user);
+  jar.set(auth.sessionCookie, root.token);
+  const session = await usage.createUsageSession({ ...usage.parseUsageInput({ userName: root.user.name, usageType: "CLASS", inventoryItemIds: [item.id] }), borrowerUserId: root.user.id }, root.user);
+  await usage.completeUsageSession(session.id, usage.parseUsageCompletionInput({ result: "SUCCESS", notes: "", items: [{ inventoryItemId: item.id, barcode: item.code, usedGrams: 200 }] }), root.user);
+  const route = load("src/app/api/v1/usages/[id]/corrections/route.ts");
+  const response = await route.POST(request(`/api/v1/usages/${session.id}/corrections`, "POST", { reason: "Salah input, pemakaian sebenarnya 20,25 gram", items: [{ inventoryItemId: item.id, usedGrams: 20.25 }] }), context(session.id));
+  assert.equal(response.status, 200);
+  const correction = (await response.json()).correction;
+  assert.equal(correction.status, "APPROVED");
+  assert.equal(correction.items[0].stockDeltaGrams, 179.75);
+  assert.equal((await inventory.getInventoryItem(item.id)).remainingGrams, 979.75);
+  const detailResponse = await load("src/app/api/v1/usages/[id]/route.ts").GET(request(`/api/v1/usages/${session.id}`), context(session.id));
+  const detail = (await detailResponse.json()).session;
+  assert.equal(detail.items[0].usedGrams, 20.25);
+  assert.equal(detail.items[0].returnedGrams, 979.75);
+  const personal = await load("src/app/api/v1/my-usage/route.ts").GET(request("/api/v1/my-usage"));
+  assert.equal((await personal.json()).sessions[0].totalUsedGrams, 20.25);
+  const events = await load("audit-db").listAuditEvents();
+  assert.ok(events.some(event => event.action === "USAGE_CORRECTION_APPROVED" && event.actorName === root.user.name && event.reason === "Salah input, pemakaian sebenarnya 20,25 gram"));
+});
+
 test("stock corrections record exact balances and active stock cannot be edited",async()=> {
   const root=await owner(), item=await stock(root.user);
   await inventory.updateInventoryItem(item.id,{...item,remainingGrams:900},root.user,"Penimbangan ulang");
@@ -132,75 +154,6 @@ test("stock corrections record exact balances and active stock cannot be edited"
   await usage.createUsageSession(usage.parseUsageInput({userName:root.user.name,usageType:"CLASS",inventoryItemIds:[item.id]}),root.user);
   assert.equal(await inventory.updateInventoryItem(item.id,{...item,remainingGrams:10},root.user,"Invalid correction"),null);
   assert.equal(await inventory.deleteInventoryItem(item.id,root.user,"Invalid removal"),false);
-});
-
-test("Super Admin corrects stock grams with audit, decimal validation and stale-form protection", async () => {
-  const root = await owner(), item = await stock(root.user);
-  const route = load("src/app/api/v1/inventory/[id]/grams/route.ts");
-  const path = `/api/v1/inventory/${item.id}/grams`;
-  const input = { remainingGrams: 450.25, expectedRemainingGrams: 1000, reason: "Salah input berat filamen" };
-  assert.equal((await route.PATCH(request(path, "PATCH", input), context(item.id))).status, 401);
-  await login(root.user.email);
-  assert.equal((await route.PATCH(request(path, "PATCH", input, { origin: "https://attacker.test" }), context(item.id))).status, 403);
-  for (const remainingGrams of [null, "", "450", -1, 100001, 0.001]) {
-    assert.equal((await route.PATCH(request(path, "PATCH", { ...input, remainingGrams }), context(item.id))).status, 400);
-  }
-  assert.equal((await route.PATCH(request(path, "PATCH", { ...input, reason: "" }), context(item.id))).status, 400);
-  const saved = await route.PATCH(request(path, "PATCH", input), context(item.id));
-  assert.equal(saved.status, 200, JSON.stringify(await saved.clone().json()));
-  const corrected = (await saved.json()).item;
-  assert.equal(corrected.remainingGrams, 450.25);
-  assert.equal(corrected.status, "LOW_STOCK");
-  for (const key of ["code", "product", "material", "color", "unitCost", "supplier"]) assert.equal(corrected[key], item[key]);
-  const event = (await load("audit-db").listAuditEvents()).find(event => event.action === "STOCK_GRAMS_CORRECTED");
-  assert.equal(Number(event.before.remaining_grams), 1000);
-  assert.equal(Number(event.after.remaining_grams), 450.25);
-  assert.equal(event.actorName, root.user.name);
-  assert.equal(event.reason, input.reason);
-  assert.equal((await route.PATCH(request(path, "PATCH", { ...input, remainingGrams: 800 }), context(item.id))).status, 409);
-  assert.equal((await inventory.getInventoryItem(item.id)).remainingGrams, 450.25);
-  const empty = await inventory.correctStockGrams(item.id, { ...input, remainingGrams: 0, expectedRemainingGrams: 450.25 }, root.user);
-  assert.equal(empty.status, "EMPTY");
-  const restored = await inventory.correctStockGrams(item.id, { ...input, remainingGrams: 500, expectedRemainingGrams: 0 }, root.user);
-  assert.equal(restored.status, "AVAILABLE");
-});
-
-test("gram correction is Owner-only and protects active and unweighed filament", async () => {
-  const root = await owner(), item = await stock(root.user);
-  const route = load("src/app/api/v1/inventory/[id]/grams/route.ts");
-  const input = { remainingGrams: 950, expectedRemainingGrams: 1000, reason: "Salah input berat" };
-  for (const role of ["ADMIN", "COACH"]) {
-    const user = await addUser(root.user, `${role.toLowerCase()}@tidigo.test`, role);
-    await login(user.email);
-    assert.equal((await route.PATCH(request(`/api/v1/inventory/${item.id}/grams`, "PATCH", input), context(item.id))).status, 403);
-    await assert.rejects(inventory.correctStockGrams(item.id, input, user), /FORBIDDEN/);
-  }
-  const session = await usage.createUsageSession(usage.parseUsageInput({ userName: root.user.name, usageType: "CLASS", inventoryItemIds: [item.id] }), root.user);
-  await assert.rejects(inventory.correctStockGrams(item.id, input, root.user), /STOCK_IN_USE/);
-  await db.query("UPDATE inventory_items SET status = 'AVAILABLE' WHERE id = $1", [item.id]);
-  await assert.rejects(inventory.correctStockGrams(item.id, input, root.user), /STOCK_CORRECTION_CONFLICT/);
-  await db.query("UPDATE inventory_items SET status = 'IN_USE' WHERE id = $1", [item.id]);
-  await usage.completeUsageSession(session.id, usage.parseUsageCompletionInput({ result: "FAILED", measurementMode: "UNKNOWN", items: [{ inventoryItemId: item.id, barcode: item.code, usedGrams: 20 }] }), root.user);
-  await assert.rejects(inventory.correctStockGrams(item.id, { ...input, expectedRemainingGrams: 980 }, root.user), /STOCK_NEEDS_WEIGHING/);
-  assert.equal((await inventory.getInventoryItem(item.id)).remainingGrams, 980);
-  assert.equal((await usage.getUsageSession(session.id)).items[0].usedGrams, 20);
-});
-
-test("stock gram correction preserves completed history and rolls back when audit fails", async () => {
-  const root = await owner(), item = await stock(root.user);
-  const session = await usage.createUsageSession(usage.parseUsageInput({ userName: root.user.name, usageType: "CLASS", inventoryItemIds: [item.id] }), root.user);
-  await usage.completeUsageSession(session.id, usage.parseUsageCompletionInput({ result: "SUCCESS", items: [{ inventoryItemId: item.id, barcode: item.code, usedGrams: 20 }] }), root.user);
-  await inventory.correctStockGrams(item.id, { remainingGrams: 990, expectedRemainingGrams: 980, reason: "Penimbangan ulang stok" }, root.user);
-  const history = await usage.getUsageSession(session.id);
-  assert.equal(history.items[0].startingGrams, 1000);
-  assert.equal(history.items[0].usedGrams, 20);
-  assert.equal(history.items[0].returnedGrams, 980);
-  await db.exec(`CREATE FUNCTION reject_stock_audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.action = 'STOCK_GRAMS_CORRECTED' THEN RAISE EXCEPTION 'audit unavailable'; END IF; RETURN NEW; END $$;
-    CREATE TRIGGER reject_stock_audit BEFORE INSERT ON audit_events FOR EACH ROW EXECUTE FUNCTION reject_stock_audit();`);
-  try {
-    await assert.rejects(inventory.correctStockGrams(item.id, { remainingGrams: 900, expectedRemainingGrams: 990, reason: "Tes atomik" }, root.user), /audit unavailable/);
-    assert.equal((await inventory.getInventoryItem(item.id)).remainingGrams, 990);
-  } finally { await db.exec("DROP TRIGGER reject_stock_audit ON audit_events; DROP FUNCTION reject_stock_audit()"); }
 });
 test("password hashes are salted and no credentials appear in API or audit data",async()=> {
   const hashing=load("password");

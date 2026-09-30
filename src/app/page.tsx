@@ -181,7 +181,7 @@ function Workspace() {
         </header>
 
         <main className="dashboard">
-          {view === "profile" ? <ProfileView /> : view === "my-usage" || view === "dashboard" && user.role === "COACH" ? <MyUsageView onNavigate={selectView} /> : view === "dashboard" ? <DashboardView state={reports} onNavigate={selectView} /> : <ModuleView view={view} onNavigate={selectView} usageSessionId={usageSessionId} reports={reports} />}
+          {view === "profile" ? <ProfileView /> : view === "my-usage" || view === "dashboard" && user.role === "COACH" ? <MyUsageView onNavigate={selectView} onChanged={reports.reload} /> : view === "dashboard" ? <DashboardView state={reports} onNavigate={selectView} /> : <ModuleView view={view} onNavigate={selectView} usageSessionId={usageSessionId} reports={reports} />}
         </main>
       </div>
 

@@ -263,19 +263,6 @@ button { color: inherit; }
 .table-action { display: grid; width: 30px; height: 30px; place-items: center; border: 1px solid transparent; border-radius: 8px; background: transparent; color: #75808c; cursor: pointer; }
 .table-action:hover { border-color: var(--line); background: white; }
 .table-action.danger { color: #b14a3f; }
-.stock-gram-button { white-space: nowrap; margin-right: 6px; }
-.stock-gram-dialog { width: min(580px, calc(100vw - 28px)); max-height: calc(100dvh - 28px); margin: auto; overflow-y: auto; border: 1px solid var(--line); border-radius: 20px; background: white; color: var(--ink); padding: clamp(16px, 4vw, 26px); box-shadow: 0 24px 80px #17201b40; }
-.stock-gram-dialog::backdrop { background: #111b20a6; backdrop-filter: blur(3px); }
-.stock-gram-dialog .dialog-actions { flex-wrap: wrap; }
-.stock-gram-dialog .dialog-actions .button { white-space: normal; }
-.stock-gram-identity { display: flex; align-items: center; gap: 12px; margin-top: 20px; padding: 14px; background: #f5f8ee; border-radius: 12px; }
-.stock-gram-identity svg { flex-shrink: 0; color: #77961d; }
-.stock-gram-identity div { display: grid; gap: 4px; overflow-wrap: anywhere; min-width: 0; }
-.stock-gram-identity small { color: var(--muted); }
-.stock-gram-amounts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin: 18px 0; }
-.stock-gram-amounts div { display: grid; gap: 5px; border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
-.stock-gram-amounts span { font-size: .8rem; color: var(--muted); }
-.stock-gram-amounts strong { font-size: 1.25rem; overflow-wrap: anywhere; }
 .row-actions { display: flex; align-items: center; gap: 2px; }
 .toolbar-select { display: inline-flex; height: 36px; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 9px; background: white; color: #5f6977; padding: 0 10px; }
 .toolbar-select select { max-width: 140px; border: 0; outline: 0; background: transparent; color: inherit; cursor: pointer; font-size: .875rem; font-weight: 700; }
@@ -812,6 +799,15 @@ button { color: inherit; }
 .correction-pending span,.correction-pending small { font-size:.8rem; }
 .correction-pending p { margin:.2rem 0; }
 .correction-form { display:grid; gap:1rem; }
+.my-usage-detail { scroll-margin-top: 90px; }
+.my-usage-detail > .usage-correction-panel { margin-bottom: 1.25rem; }
+.usage-gram-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 1rem; }
+.usage-gram-field { min-width: 0; padding: 1rem; border: 1px solid var(--line); border-radius: 12px; background: white; overflow-wrap: anywhere; }
+.usage-gram-field small { display: block; color: var(--muted); margin-top: .35rem; }
+.usage-gram-field p { margin: .8rem 0; }
+.usage-gram-field .stack-field { margin-bottom: .4rem; }
+.usage-correction-panel .dialog-actions { flex-wrap: wrap; }
+.usage-correction-panel .button { white-space: normal; }
 .correction-form .data-table input { width:130px; min-height:40px; border:1px solid var(--line); border-radius:9px; padding:.45rem .65rem; font:inherit; }
 .correction-preview { display:flex; align-items:center; gap:.6rem; border-radius:11px; background:#edf8dc; color:#526f18; padding:.8rem 1rem; font-weight:700; }
 .correction-history { margin-top:1rem; border-top:1px solid var(--line); padding-top:1rem; }
