@@ -1,4 +1,4 @@
-import { deleteInventoryItem, getInventoryItem, parseInventoryInput, updateInventoryItem } from "@/lib/inventory-db";
+import { deleteInventoryItem, getInventoryDetail, parseInventoryInput, updateInventoryItem } from "@/lib/inventory-db";
 import { requireUser, accessErrorResponse, AccessError } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
@@ -19,7 +19,7 @@ export async function GET(_request: Request, context: RouteContext<"/api/v1/inve
   try {
     const actor = await requireUser(_request);
     const { id } = await context.params;
-    const item = await getInventoryItem(id);
+    const item = await getInventoryDetail(id);
     return item ? Response.json({ item: actor.role === "COACH" ? { ...item, unitCost: null } : item }) : Response.json({ message: "Data filamen tidak ditemukan." }, { status: 404 });
   } catch (error) {
     return errorResponse(error);

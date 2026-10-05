@@ -289,6 +289,17 @@ button { color: inherit; }
 .inventory-detail dl div { display: grid; gap: 5px; border-bottom: 1px solid #eceee9; padding: 12px 2px; }
 .inventory-detail dt { color: var(--muted); font-size: .875rem; font-weight: 700; text-transform: uppercase; }
 .inventory-detail dd { margin: 0; color: var(--ink); font-size: .875rem; font-weight: 700; }
+.inventory-usage-info { margin-top: 16px; padding: 16px; border: 1px solid #d7e5ec; border-radius: 14px; background: #f0f7fa; overflow-wrap: anywhere; }
+.inventory-usage-person { display: flex; align-items: center; gap: 12px; }
+.inventory-usage-person > svg { flex-shrink: 0; color: #3b718d; }
+.inventory-usage-person > div { min-width: 0; }
+.inventory-usage-person h3 { margin: 0 0 5px; color: #526b78; font-size: .8rem; font-weight: 600; }
+.inventory-usage-person strong { font-size: 1rem; }
+.inventory-usage-info dl { grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 14px; }
+.inventory-usage-info dl div { padding: 0; border: 0; }
+.inventory-usage-info dt { text-transform: none; font-size: .75rem; }
+.inventory-usage-loading, .inventory-usage-error p { display: flex; align-items: center; gap: 8px; margin: 16px 0; color: var(--muted); font-size: .875rem; }
+.inventory-usage-loading svg, .inventory-usage-error svg { flex-shrink: 0; }
 .label-ready-note { display: flex; align-items: flex-start; gap: 10px; margin-top: 18px; border: 1px solid #dce8c5; border-radius: 13px; background: #f7faef; color: #668124; padding: 12px 14px; }
 .label-ready-note > svg { flex: 0 0 auto; margin-top: 1px; }
 .label-ready-note > div { display: grid; gap: 4px; }

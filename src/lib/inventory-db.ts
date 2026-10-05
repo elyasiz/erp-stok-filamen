@@ -3,6 +3,7 @@ import "server-only";
 import { neon } from "@neondatabase/serverless";
 import { ensureAuditSchema } from "./audit-db";
 import type { Actor } from "./account-types";
+import { ensureUsageSchema } from "./usage-db";
 
 export const inventoryStatuses = ["AVAILABLE", "IN_USE", "NEEDS_WEIGHING", "LOW_STOCK", "EMPTY", "DAMAGED", "INACTIVE"] as const;
 export const packagingTypes = ["WITH_SPOOL", "REFILL"] as const;
@@ -131,6 +132,26 @@ export async function getInventoryItem(id: string) {
   const sql = getSql();
   const rows = await sql`select * from inventory_items where id = ${id} limit 1`;
   return rows[0] ? mapRow(rows[0] as InventoryRow) : null;
+}
+
+export async function getInventoryDetail(id: string) {
+  await ensureSchema();
+  await ensureUsageSchema();
+  const sql = getSql();
+  // Inventory viewers only need the current borrower, not private session details.
+  const rows = await sql`
+    select inv.*, (
+      select json_build_object('number', session.usage_number, 'userName', session.user_name,
+        'activityName', session.activity_name, 'startedAt', session.started_at)
+      from usage_session_items item join usage_sessions session on session.id = item.session_id
+      where item.inventory_item_id = inv.id and session.status = 'ACTIVE'
+      order by session.started_at desc, session.id desc limit 1
+    ) as active_usage
+    from inventory_items inv where inv.id = ${id} limit 1
+  `;
+  if (!rows[0]) return null;
+  const row = rows[0] as InventoryRow & { active_usage: { number: string; userName: string; activityName: string; startedAt: string } | null };
+  return { ...mapRow(row), activeUsage: row.active_usage ? { ...row.active_usage, startedAt: new Date(row.active_usage.startedAt).toISOString() } : null };
 }
 
 export async function createInventoryItem(input: InventoryInput, actor: Actor) {

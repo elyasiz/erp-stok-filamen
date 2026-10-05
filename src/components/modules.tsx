@@ -22,7 +22,7 @@ import {
   X,
 } from "lucide-react";
 import JsBarcode from "jsbarcode";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ReceiptView, { CameraBarcodeScanner } from "./receipt-view";
 import CompleteUsageView from "./complete-usage-view";
 import ReportsView from "./reports-view";
@@ -31,6 +31,7 @@ import { useAuth } from "./auth-provider";
 import { AccountsView, ActivityView } from "./accounts-view";
 import UsageCorrectionsView from "./usage-corrections-view";
 import UsageWeighingsView from "./usage-weighings-view";
+import InventoryUsageInfo from "./inventory-usage-info";
 import { isStaff } from "@/lib/account-types";
 
 export type ViewId =
@@ -73,7 +74,7 @@ function Toast({ text, onClose }: { text: string; onClose: () => void }) {
 type InventoryStatusCode = "AVAILABLE" | "IN_USE" | "NEEDS_WEIGHING" | "LOW_STOCK" | "EMPTY" | "DAMAGED" | "INACTIVE";
 type PackagingCode = "WITH_SPOOL" | "REFILL";
 
-type InventoryItem = {
+export type InventoryItem = {
   id: string;
   code: string;
   product: string;
@@ -248,6 +249,11 @@ function InventoryView() {
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState("");
 
+  const refreshDetail = useCallback((item: InventoryItem) => {
+    setSelected((current) => current?.id === item.id ? item : current);
+    setItems((current) => current.map((row) => row.id === item.id ? item : row));
+  }, []);
+
   const loadItems = async () => {
     setLoading(true);
     setLoadError("");
@@ -381,7 +387,7 @@ function InventoryView() {
       </section>
 
       {mode === "create" || mode === "edit" ? <InventoryDialog eyebrow={mode === "create" ? "UNIT BARU" : "PERBARUI UNIT"} title={mode === "create" ? "Tambah stok filamen" : `Ubah ${selected?.code ?? "filamen"}`} onClose={closeDialog}><InventoryForm value={form} saving={saving} error={formError} onChange={setForm} onCancel={closeDialog} onSubmit={() => void saveItem()} /></InventoryDialog> : null}
-      {mode === "view" && selected ? <InventoryDialog eyebrow="DETAIL UNIT" title={selected.code} onClose={closeDialog}><div className="inventory-detail"><div className="detail-hero"><span className="product-token"><Barcode size={22} /></span><div><strong>{selected.product}</strong><small>{selected.material} · {selected.color}</small></div><Status>{inventoryStatusLabels[selected.status]}</Status></div><dl><div><dt>Kemasan</dt><dd>{selected.packagingType === "WITH_SPOOL" ? "With Spool" : "Refill"}</dd></div><div><dt>Sisa stok</dt><dd>{selected.remainingGrams.toLocaleString("id-ID")} gram</dd></div>{canManage ? <div><dt>Harga unit</dt><dd>{rupiah.format(selected.unitCost)}</dd></div> : null}<div><dt>Supplier</dt><dd>{selected.supplier}</dd></div><div><dt>Terakhir diubah</dt><dd>{new Date(selected.updatedAt).toLocaleString("id-ID")}</dd></div></dl></div>{selected.status === "NEEDS_WEIGHING" ? <div className="warning-strip"><AlertCircle size={18} /><span>Saldo ini masih sementara. Gunakan menu <strong>Verifikasi gram</strong> untuk memasukkan hasil timbang.</span></div> : null}<div className="dialog-actions">{canManage && !inventoryStatusLocked(selected.status) ? <button className="button secondary danger-button" onClick={() => setMode("delete")}><Trash2 size={16} /> Hapus</button> : null}<button className="button secondary" onClick={() => openLabel(selected)}><Printer size={16} /> Cetak label</button>{canManage && !inventoryStatusLocked(selected.status) ? <button className="button primary" onClick={() => openEdit(selected)}><Pencil size={16} /> Ubah data</button> : null}</div></InventoryDialog> : null}
+      {mode === "view" && selected ? <InventoryDialog eyebrow="DETAIL UNIT" title={selected.code} onClose={closeDialog}><div className="inventory-detail"><div className="detail-hero"><span className="product-token"><Barcode size={22} /></span><div><strong>{selected.product}</strong><small>{selected.material} · {selected.color}</small></div><Status>{inventoryStatusLabels[selected.status]}</Status></div><InventoryUsageInfo key={selected.id} itemId={selected.id} onLoaded={refreshDetail} /><dl><div><dt>Kemasan</dt><dd>{selected.packagingType === "WITH_SPOOL" ? "With Spool" : "Refill"}</dd></div><div><dt>Sisa stok</dt><dd>{selected.remainingGrams.toLocaleString("id-ID")} gram</dd></div>{canManage ? <div><dt>Harga unit</dt><dd>{rupiah.format(selected.unitCost)}</dd></div> : null}<div><dt>Supplier</dt><dd>{selected.supplier}</dd></div><div><dt>Terakhir diubah</dt><dd>{new Date(selected.updatedAt).toLocaleString("id-ID")}</dd></div></dl></div>{selected.status === "NEEDS_WEIGHING" ? <div className="warning-strip"><AlertCircle size={18} /><span>Saldo ini masih sementara. Gunakan menu <strong>Verifikasi gram</strong> untuk memasukkan hasil timbang.</span></div> : null}<div className="dialog-actions">{canManage && !inventoryStatusLocked(selected.status) ? <button className="button secondary danger-button" onClick={() => setMode("delete")}><Trash2 size={16} /> Hapus</button> : null}<button className="button secondary" onClick={() => openLabel(selected)}><Printer size={16} /> Cetak label</button>{canManage && !inventoryStatusLocked(selected.status) ? <button className="button primary" onClick={() => openEdit(selected)}><Pencil size={16} /> Ubah data</button> : null}</div></InventoryDialog> : null}
       {mode === "label" && selected ? <InventoryDialog eyebrow="LABEL SIAP CETAK" title={selected.code} onClose={closeDialog}><div className="label-ready-note"><CheckCircle2 size={18} /><div><strong>Barcode Code 128 sudah dibuat.</strong><span>Gunakan kertas label 100 × 50 mm, lalu pilih skala 100% pada pengaturan printer.</span></div></div><PrintableBarcodeLabel item={selected} /><div className="dialog-actions"><button className="button secondary" onClick={closeDialog}>Selesai</button><button className="button primary" onClick={() => window.print()}><Printer size={16} /> Cetak label</button></div></InventoryDialog> : null}
       {mode === "delete" && selected ? <InventoryDialog eyebrow="KONFIRMASI" title={`Hapus ${selected.code}?`} onClose={closeDialog}><label className="stack-field"><span>Alasan penghapusan *</span><input required minLength={3} maxLength={500} value={form.reason ?? ""} onChange={event => setForm({ ...form, reason: event.target.value })} placeholder="Jelaskan alasan penghapusan" /></label><div className="delete-copy"><span><Trash2 size={22} /></span><div><strong>Data akan dihapus permanen.</strong><p>Unit {selected.product} tidak akan tampil lagi di stok filamen.</p></div></div>{formError ? <div className="inventory-form-error" role="alert"><AlertCircle size={16} />{formError}</div> : null}<div className="dialog-actions"><button className="button secondary" onClick={closeDialog} disabled={saving}>Batal</button><button className="button danger-button solid" onClick={() => void deleteItem()} disabled={saving}>{saving ? <><LoaderCircle className="spin" size={16} /> Menghapus...</> : <><Trash2 size={16} /> Hapus permanen</>}</button></div></InventoryDialog> : null}
       {toast ? <Toast text={toast} onClose={() => setToast("")} /> : null}

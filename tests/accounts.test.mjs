@@ -124,6 +124,39 @@ test("ownership applies to barcode lookup, detail, completion, and personal hist
   await assert.rejects(usage.completeUsageSession(session.id,input,coach),/USAGE_ALREADY_COMPLETED/);
   const events=await load("audit-db").listAuditEvents(); assert.ok(events.some(event=>event.action==="USAGE_STARTED" && event.actorName===root.user.name)); assert.ok(events.some(event=>event.action==="USAGE_COMPLETED" && event.actorName===coach.name));
 });
+test("inventory detail identifies the active borrower without exposing another coach's full session", async () => {
+  const root = await owner(), borrower = await addUser(root.user, "borrower@tidigo.test"), other = await addUser(root.user, "other@tidigo.test"), admin = await addUser(root.user, "admin@tidigo.test", "ADMIN");
+  const item = await stock(root.user), secondItem = await stock(root.user), unused = await stock(root.user);
+  const route = load("src/app/api/v1/inventory/[id]/route.ts");
+  const read = async id => {
+    const response = await route.GET(request(`/api/v1/inventory/${id}`), context(id));
+    assert.equal(response.status, 200);
+    return (await response.json()).item;
+  };
+  jar.set(auth.sessionCookie, root.token);
+  assert.equal((await read(item.id)).activeUsage, null);
+  const session = await usage.createUsageSession({ ...usage.parseUsageInput({ userName: borrower.name, usageType: "CLASS", activityName: "Kelas robotika", inventoryItemIds: [item.id, secondItem.id] }), borrowerUserId: borrower.id }, root.user);
+  const expected = { number: session.number, userName: borrower.name, activityName: "Kelas robotika", startedAt: session.startedAt };
+  for (const actor of [root.user, admin, other]) {
+    await login(actor.email);
+    const detail = await read(item.id);
+    assert.deepEqual(detail.activeUsage, expected);
+    assert.notEqual(detail.activeUsage.userName, root.user.name);
+    assert.equal(detail.unitCost, actor.role === "COACH" ? null : item.unitCost);
+    assert.deepEqual((await read(secondItem.id)).activeUsage, expected);
+    assert.equal((await read(unused.id)).activeUsage, null);
+  }
+  const privateDetail = await load("src/app/api/v1/usages/[id]/route.ts").GET(request(`/api/v1/usages/${session.id}`), context(session.id));
+  assert.equal(privateDetail.status, 404);
+  await usage.completeUsageSession(session.id, usage.parseUsageCompletionInput({ result: "SUCCESS", notes: "", items: [item, secondItem].map(unit => ({ inventoryItemId: unit.id, barcode: unit.code, usedGrams: 10 })) }), borrower);
+  assert.equal((await read(item.id)).activeUsage, null);
+  assert.equal((await read(secondItem.id)).activeUsage, null);
+  const next = await usage.createUsageSession({ ...usage.parseUsageInput({ userName: other.name, usageType: "CLASS", inventoryItemIds: [item.id] }), borrowerUserId: other.id }, other);
+  const current = await read(item.id);
+  assert.equal(current.activeUsage.userName, other.name);
+  assert.equal(current.activeUsage.number, next.number);
+});
+
 test("Super Admin corrects used grams from personal usage detail and updates the balance and audit", async () => {
   const root = await owner(), item = await stock(root.user);
   jar.set(auth.sessionCookie, root.token);
