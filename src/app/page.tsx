@@ -1,6 +1,6 @@
 "use client";
 
-import { BarChart3, Bell, Boxes, ChevronDown, ClipboardCheck, ClipboardPenLine, Clock3, History, LayoutDashboard, Menu, PackagePlus, Plus, Scale, ScanBarcode, ScanLine, Search, Settings, Users, X } from "lucide-react";
+import { BarChart3, Bell, Boxes, ChevronDown, ClipboardCheck, ClipboardPenLine, Clock3, History, LayoutDashboard, Menu, Package, PackagePlus, Plus, Scale, ScanBarcode, ScanLine, Search, Settings, Users, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import Image from "next/image";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -20,6 +20,7 @@ const navigation: Array<{ label: string; items: Array<{ label: string; icon: Luc
     items: [
       { label: "Dashboard", icon: LayoutDashboard, view: "dashboard" },
       { label: "Stok filamen", icon: Boxes, view: "inventory" },
+      { label: "Stok aksesori", icon: Package, view: "accessories" },
     ],
   },
   {
@@ -136,7 +137,7 @@ function Workspace() {
   const { user } = useAuth();
   const [menuOpen, setMenuOpen] = useState(false);
   const closeMenu = useCallback(() => setMenuOpen(false), []);
-  const [view, setView] = useState<ViewId>("dashboard");
+  const [view, setView] = useState<ViewId>(() => typeof window !== "undefined" && window.location.hash === "#stok-aksesori" ? "accessories" : "dashboard");
   const reports = useReports(view, Boolean(user && isStaff(user)));
   const [usageSessionId, setUsageSessionId] = useState<string | null>(null);
   const selectView = (nextView: ViewId, sessionId?: string) => {
@@ -144,6 +145,9 @@ function Workspace() {
     if (["users", "settings"].includes(nextView) && user.role !== "OWNER") return;
     if (["receipt", "reports", "history", "activity", "corrections", "weighings"].includes(nextView) && !isStaff(user)) return;
     setView(nextView);
+    if (nextView === "accessories" || window.location.hash === "#stok-aksesori") {
+      window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search + (nextView === "accessories" ? "#stok-aksesori" : ""));
+    }
     setUsageSessionId(sessionId ?? null);
     setMenuOpen(false);
     window.scrollTo({ top: 0, behavior: "smooth" });

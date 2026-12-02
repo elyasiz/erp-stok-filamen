@@ -18,11 +18,11 @@ before(async () => {
     const query = parts.reduce((out,part,index)=>out+(index?`$${index}`:"")+part,"");
     return { query, params, then:(yes,no)=>db.query(query,params).then(result=>result.rows).then(yes,no) };
   };
-  sql.transaction = async queries => {
-    await db.exec("BEGIN");
-    try { const output=[]; for(const query of queries) output.push((await db.query(query.query,query.params)).rows); await db.exec("COMMIT"); return output; }
-    catch(error) { await db.exec("ROLLBACK"); throw error; }
-  };
+  sql.transaction = queries => db.transaction(async tx => {
+    const results = [];
+    for (const query of queries) results.push((await tx.query(query.query, query.params)).rows);
+    return results;
+  });
   const cache=new Map();
   load = file => {
     const filename=resolve(file.endsWith(".ts")?file:`src/lib/${file}.ts`);
@@ -55,6 +55,114 @@ async function owner() { await accounts.bootstrapOwner({name:"Owner",email:"owne
 async function addUser(owner, email="coach@tidigo.test",role="COACH") { const user=await accounts.createUser(accounts.parseUser({email,name:email.split("@")[0],role,password:temporary}),owner); return (await accounts.changePassword(user,temporary,password)).user; }
 async function login(email) { const result=await accounts.signInPassword(email,password); jar.set(auth.sessionCookie,result.token); return result; }
 async function stock(actor) { return inventory.createInventoryItem({code:`FLM-${nodeCrypto.randomUUID().slice(0,8).toUpperCase()}`,product:"PLA Basic",material:"PLA",color:"Black",packagingType:"WITH_SPOOL",remainingGrams:1000,status:"AVAILABLE",unitCost:125000,supplier:"Test supplier"},actor); }
+
+test("branch opening imports a workshop report once; only a confirmed movement explains a decrease", async () => {
+  const admin = await owner();
+  jar.set(auth.sessionCookie, admin.token);
+  const route = load("src/app/api/v1/accessories/route.ts");
+  const matching = load("accessory-data");
+  const example = [
+    "Laporan contoh CABANG LATIHAN",
+    "- workshop 8 sesi ( 13 murid)", "- worshop 1 / 2 sesi ( 5 murid)",
+    "1. Ring besi sisa warna pink => 11 (cek rak B)",
+    "2. Switch => 24", "3. NFC => 5", "4. Ring dari 3D Print => 7",
+    "5. keychain + 5000 => 14", "6. Tali Mentossori => 16",
+  ].join("\n");
+  const draft = matching.readWhatsAppReport(example);
+  assert.equal(draft.items.length, 6);
+  assert.equal(draft.items[0].label, "Ring besi · Pink");
+  assert.equal(draft.items[4].label, "Keychain +Rp5.000");
+  assert.equal(draft.items[5].label, "Tali Montessori");
+  assert.match(draft.note, /rak B/);
+  const path = "/api/v1/accessories", branch = "CABANG LATIHAN";
+  const send = (body) => route.POST(request(path, "POST", { id: nodeCrypto.randomUUID(), branch, ...body }));
+  const branchUrl = `${path}?branch=${encodeURIComponent(branch)}`;
+  const state = async () => (await route.GET(request(branchUrl))).json();
+  assert.equal((await state()).ready, false);
+  const open = { kind: "setup", id: nodeCrypto.randomUUID(),
+    items: draft.items.map(row => ({ label: row.label, quantity: Number(row.quantity) })),
+    report: { longCount: Number(draft.longCount), shortCount: Number(draft.shortCount), note: draft.note } };
+  assert.equal((await send(open)).status, 201);
+  assert.equal((await send(open)).status, 201);
+  assert.equal((await send({ ...open, id: nodeCrypto.randomUUID() })).status, 409);
+  let data = await state();
+  assert.equal(data.stock.reduce((sum, row) => sum + row.quantity, 0), 77);
+  assert.equal(data.report.longCount + data.report.shortCount, 18);
+  assert.equal(data.ledger.length, 6);
+  assert.ok(data.ledger.every(row => row.reason === "OPEN"));
+  const move = { kind: "move", reason: "CLASS8", label: "NFC", quantity: 4, note: "Sesi uji, kelas A", actorName: "Nama dari form" };
+  const id = nodeCrypto.randomUUID();
+  assert.equal((await send({ ...move, id })).status, 201);
+  assert.equal((await send({ ...move, id })).status, 201);
+  assert.equal((await send({ ...move, id, quantity: 1 })).status, 409);
+  assert.equal((await send(move)).status, 409);
+  assert.equal((await send({ ...move, quantity: 0 })).status, 400);
+  assert.equal((await send({ ...move, quantity: 1.5 })).status, 400);
+  assert.equal((await send({ ...move, note: "" })).status, 400);
+  assert.equal((await send({ ...move, quantity: 1, branch: "CABANG UJI KOSONG" })).status, 409);
+  data = await state();
+  const row = data.ledger.find(row => row.reason === "CLASS8");
+  assert.deepEqual([row.actor, row.note, row.delta, row.after, row.after-row.delta], ["Owner", move.note, -4, 1, 5]);
+  assert.equal(data.ledger.length, 7);
+  assert.equal(data.stock.find(row => row.label === "Ring besi · Pink").quantity, 11);
+  assert.equal(matching.summarizeUsage(data.ledger)[0].units, 4);
+  assert.match(matching.branchSummary(branch, data, matching.jakartaDay(), matching.jakartaDay()), /NFC — 4 unit untuk Workshop 8 sesi/);
+  const empty = await (await route.GET(request(`${branchUrl}&from=2020-01-01&to=2020-01-01`))).json();
+  assert.equal(empty.ledger.length, 0);
+  assert.equal(empty.stock.find(row => row.label === "NFC").quantity, 1);
+  // A second writer cannot spend the final unit again, even when the two requests overlap.
+  const finalUnit = { ...move, reason: "SALE", quantity: 1, note: "Penjualan NFC" };
+  const competing = await Promise.all([send(finalUnit), send(finalUnit)]);
+  assert.deepEqual(competing.map(response => response.status).sort(), [201, 409]);
+  assert.equal((await state()).stock.find(item => item.label === "NFC").quantity, 0);
+});
+
+test("accessory requests, partial deliveries, physical counts, reports and coach access preserve branch balances", async () => {
+  const admin = await owner();
+  const coach = await addUser(admin.user);
+  const path = "/api/v1/accessories", branch = "Cabang Uji";
+  const route = load("src/app/api/v1/accessories/route.ts");
+  const send = (body) => route.POST(request(path, "POST", { id: nodeCrypto.randomUUID(), branch, ...body }));
+  const state = async () => (await route.GET(request(`${path}?branch=${encodeURIComponent(branch)}`))).json();
+  assert.equal((await route.GET(request(path))).status, 401);
+  assert.equal((await send({})).status, 401);
+  jar.set(auth.sessionCookie, admin.token);
+  const report = { longCount: 8, shortCount: 2, note: "Menunggu warna lain." };
+  const setup = { kind: "setup", items: [{ label: "Ring · Pink", quantity: 6 }], report };
+  assert.equal((await send(setup)).status, 201);
+  const originalReport = (await state()).report;
+  await login(coach.email);
+  assert.equal((await send({ ...setup, branch: "Lainnya" })).status, 403);
+  assert.equal((await send({ kind: "move", reason: "IN", label: "Ring · Biru", quantity: 2, note: "Barang datang" })).status, 403);
+  const need = { id: nodeCrypto.randomUUID(), kind: "need", label: "Ring · Biru", quantity: 4, note: "Pengambilan menunggu warna biru" };
+  assert.equal((await send(need)).status, 201);
+  assert.equal((await state()).stock.length, 1);
+  assert.equal((await send({ kind: "move", reason: "DAMAGE", label: "Ring · Pink", quantity: 1, note: "Pengait rusak" })).status, 201);
+  const ownHistory = (await state()).ledger;
+  assert.equal(ownHistory.length, 1);
+  assert.equal(ownHistory[0].actor, coach.name);
+  jar.set(auth.sessionCookie, admin.token);
+  const delivery = { kind: "move", reason: "IN", label: need.label, requestId: need.id, quantity: 2, note: "Surat jalan 01" };
+  assert.equal((await send(delivery)).status, 201);
+  assert.equal((await send({ ...delivery, label: "Ring · Pink" })).status, 409);
+  assert.equal((await send({ ...delivery, quantity: 4 })).status, 409);
+  assert.equal((await state()).needs[0].received, 2);
+  assert.equal((await send(delivery)).status, 201);
+  let data = await state();
+  assert.equal(data.needs[0].received, 4);
+  assert.equal(data.stock.find(row => row.label === need.label).quantity, 4);
+  const count = { kind: "move", reason: "COUNT", label: "Ring · Pink", quantity: 0, expected: 6, note: "Hitung ulang laci" };
+  assert.equal((await send(count)).status, 409);
+  assert.equal((await send({ ...count, expected: 5 })).status, 201);
+  const updated = { kind: "report", previousReport: originalReport.id, report: { ...report, longCount: 20, note: "Sudah diambil." } };
+  assert.equal((await send(updated)).status, 201);
+  assert.equal((await send(updated)).status, 409);
+  data = await state();
+  assert.equal(data.report.longCount, 20);
+  assert.equal(data.stock.find(row => row.label === "Ring · Pink").quantity, 0);
+  assert.equal(data.ledger.length, 5);
+  assert.equal((await route.GET(request(`${path}?from=2026-02-31&to=2026-03-07`))).status, 400);
+});
 
 test("first Owner requires the private activation code and setup closes atomically",async()=> {
   assert.equal((await accounts.accountSetupStatus()).setupRequired,true);
