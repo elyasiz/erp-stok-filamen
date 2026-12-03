@@ -33,12 +33,14 @@ import UsageCorrectionsView from "./usage-corrections-view";
 import UsageWeighingsView from "./usage-weighings-view";
 import InventoryUsageInfo from "./inventory-usage-info";
 import AccessoriesView from "./accessories-view";
+import ProcurementView from "./procurement-view";
 import { isStaff } from "@/lib/account-types";
 
 export type ViewId =
   | "dashboard"
   | "inventory"
   | "accessories"
+  | "procurement"
   | "receipt"
   | "usage-start"
   | "usage-active"
@@ -574,6 +576,7 @@ function SettingsView() {
 export function ModuleView({ view, onNavigate, usageSessionId, reports }: { reports: ReportState; view: ViewId; onNavigate: NavigateView; usageSessionId: string | null }) {
   if (view === "inventory") return <InventoryView />;
   if (view === "accessories") return <AccessoriesView />;
+  if (view === "procurement") return <ProcurementView onOpenReceipts={() => onNavigate("receipt")} />;
   if (view === "receipt") return <ReceiptView />;
   if (view === "usage-start") return <UsageStartView onNavigate={onNavigate} />;
   if (view === "usage-active") return <ActiveUsageView onNavigate={onNavigate} />;

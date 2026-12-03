@@ -1,6 +1,6 @@
 "use client";
 
-import { BarChart3, Bell, Boxes, ChevronDown, ClipboardCheck, ClipboardPenLine, Clock3, History, LayoutDashboard, Menu, Package, PackagePlus, Plus, Scale, ScanBarcode, ScanLine, Search, Settings, Users, X } from "lucide-react";
+import { BarChart3, Bell, Boxes, ChevronDown, ClipboardCheck, ClipboardPenLine, Clock3, History, LayoutDashboard, Menu, Package, PackagePlus, Plus, Scale, ScanBarcode, ScanLine, Search, Settings, ShoppingCart, Users, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import Image from "next/image";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -26,6 +26,7 @@ const navigation: Array<{ label: string; items: Array<{ label: string; icon: Luc
   {
     label: "Operasional",
     items: [
+      { label: "Pengadaan Barang", icon: ShoppingCart, view: "procurement" },
       { label: "Barang masuk", icon: PackagePlus, view: "receipt" },
       { label: "Mulai penggunaan", icon: ScanLine, view: "usage-start" },
       { label: "Penggunaan aktif", icon: Clock3, view: "usage-active" },
@@ -133,11 +134,22 @@ function Sidebar({ open, activeView, onClose, onSelect, reports }: { reports: Re
   );
 }
 
+const viewHashes: Partial<Record<ViewId, string>> = { accessories: "#stok-aksesori", procurement: "#pengadaan-barang" };
+function viewFromHash(): ViewId {
+  if (typeof window === "undefined") return "dashboard";
+  return (Object.entries(viewHashes).find(([, hash]) => hash === window.location.hash)?.[0] as ViewId | undefined) ?? "dashboard";
+}
+
 function Workspace() {
   const { user } = useAuth();
   const [menuOpen, setMenuOpen] = useState(false);
   const closeMenu = useCallback(() => setMenuOpen(false), []);
-  const [view, setView] = useState<ViewId>(() => typeof window !== "undefined" && window.location.hash === "#stok-aksesori" ? "accessories" : "dashboard");
+  const [view, setView] = useState<ViewId>(viewFromHash);
+  useEffect(() => {
+    const sync = () => { setView(viewFromHash()); setMenuOpen(false); };
+    window.addEventListener("hashchange", sync);
+    return () => window.removeEventListener("hashchange", sync);
+  }, []);
   const reports = useReports(view, Boolean(user && isStaff(user)));
   const [usageSessionId, setUsageSessionId] = useState<string | null>(null);
   const selectView = (nextView: ViewId, sessionId?: string) => {
@@ -145,8 +157,8 @@ function Workspace() {
     if (["users", "settings"].includes(nextView) && user.role !== "OWNER") return;
     if (["receipt", "reports", "history", "activity", "corrections", "weighings"].includes(nextView) && !isStaff(user)) return;
     setView(nextView);
-    if (nextView === "accessories" || window.location.hash === "#stok-aksesori") {
-      window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search + (nextView === "accessories" ? "#stok-aksesori" : ""));
+    if (viewHashes[nextView] || Object.values(viewHashes).includes(window.location.hash)) {
+      window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search + (viewHashes[nextView] ?? ""));
     }
     setUsageSessionId(sessionId ?? null);
     setMenuOpen(false);

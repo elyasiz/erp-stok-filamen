@@ -7,6 +7,7 @@ import { formatDate } from "./report-state";
 import { MovementForm, NeedForm, OpeningForm, ReportForm, type SubmitAction } from "./accessory-forms";
 import { branchSummary, jakartaDay, movementLabels, outgoing, summarizeUsage, type AccessoryState, type SupplyRequest } from "@/lib/accessory-data";
 import { isStaff } from "@/lib/account-types";
+import { canReceive, statusLabels } from "@/lib/procurement-data";
 import "./accessories.css";
 
 type Tab = "stock" | "history" | "needs" | "report";
@@ -96,17 +97,18 @@ export default function AccessoriesView() {
     if (inFlight.current) return;
     inFlight.current = true; setBusy(true); setError(""); setNotice("");
     try {
-      const body = { ...fields, branch };
+      const isNeed = fields.kind === "need";
+      const body = isNeed ? { ...fields, branch, action: "submit", category: "ACCESSORY" } : { ...fields, branch };
       const fingerprint = JSON.stringify(body);
       if (pending.current?.fingerprint !== fingerprint) pending.current = { fingerprint, id: crypto.randomUUID() };
-      const resp = await fetch("/api/v1/accessories", { method: "POST", headers: { "Content-Type": "application/json" },
+      const resp = await fetch(isNeed ? "/api/v1/procurement" : "/api/v1/accessories", { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...body, id: pending.current.id }) });
       const result = await resp.json();
       if (!resp.ok) throw new Error(result.message ?? "Pencatatan belum berhasil.");
       pending.current = null; setForm(null); setCopyText(""); setRevision(v => v + 1);
       if (fields.kind === "setup") { setTab("stock"); setNotice(`Saldo awal ${branch} tersimpan.`); }
       else if (fields.kind === "move") { setTab(fields.requestId ? "needs" : "stock"); setNotice("Transaksi tersimpan. Saldo dan riwayat barang sudah diperbarui."); }
-      else if (fields.kind === "need") { setTab("needs"); setNotice("Pengajuan tersimpan. Penerimaan barang dapat dicatat saat kiriman tiba."); }
+      else if (fields.kind === "need") { setTab("needs"); setNotice("Pengajuan tersimpan dan menunggu persetujuan di Pengadaan Barang."); }
       else { setTab("report"); setNotice("Laporan workshop dan kendala cabang tersimpan."); }
     } catch (err) { setError(err instanceof Error ? err.message : "Penyimpanan belum terkonfirmasi. Coba kembali."); }
     finally { inFlight.current = false; setBusy(false); }
@@ -119,7 +121,7 @@ export default function AccessoriesView() {
   };
   const refresh = () => { setForm(null); setError(""); setCopyText(""); setRevision(v => v + 1); };
   const switchPeriod = (next: Period) => { setPeriod(next); setCopyText(""); setNotice(""); };
-  const openNeeds = state?.needs.filter(row => row.received < row.quantity).length ?? 0;
+  const openNeeds = state?.needs.filter(row => row.received < row.quantity && row.status !== "REJECTED").length ?? 0;
   const dayOut = state?.ledger.reduce((sum, row) => sum + (outgoing.includes(row.reason) ? -row.delta : 0), 0) ?? 0;
 
   return <div className="acc-workspace">
@@ -161,12 +163,12 @@ export default function AccessoriesView() {
         </section></>}
       {tab === "history" && <section className="acc-panel"><PeriodFilter value={period} change={switchPeriod} />
         <StockHistory state={state} manager={manager} filter={filter} changeFilter={setFilter} /></section>}
-      {tab === "needs" && !form && <section className="acc-panel"><div className="acc-section-head"><div><h2>{manager ? "Pengajuan kebutuhan" : "Pengajuan kebutuhan saya"}</h2><p>Catat jumlah yang diterima setiap kali kiriman datang.</p></div>
+      {tab === "needs" && !form && <section className="acc-panel"><div className="acc-section-head"><div><h2>{manager ? "Pengajuan kebutuhan" : "Pengajuan kebutuhan saya"}</h2><p>Lacak persetujuan dan pengiriman di <a className="acc-text" href="#pengadaan-barang">Pengadaan Barang</a>.</p></div>
         <button className="button primary" onClick={() => open({ type: "need" })}><Plus size={17} />Ajukan kebutuhan</button></div>
         {state.needs.length ? <div className="acc-need-list">{state.needs.map(row =>
           <article className="acc-need" key={row.id}><div><strong>{row.label}</strong><p>{row.note}</p><small>{row.actor} · {formatDate(row.at)} WIB</small></div>
-            <div><strong>{row.received} / {row.quantity} unit diterima</strong><small>{row.received === row.quantity ? "Selesai" : row.received ? "Diterima sebagian" : "Menunggu kiriman"}</small></div>
-            {manager && row.received < row.quantity && <button className="button secondary" onClick={() => open({ type: "move", label: row.label, request: row })}>Terima barang</button>}
+            <div><strong>{row.received} / {row.quantity} unit diterima</strong><small>{statusLabels[row.status]}</small></div>
+            {manager && canReceive(row.status) && <button className="button secondary" onClick={() => open({ type: "move", label: row.label, request: row })}>Terima barang</button>}
           </article>)}</div> : <p className="acc-empty">Belum ada pengajuan kebutuhan.</p>}
       </section>}
       {tab === "report" && !form && <section className="acc-panel"><div className="acc-section-head"><div><h2>Laporan workshop {branch}</h2>

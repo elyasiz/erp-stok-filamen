@@ -18,19 +18,19 @@ function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) invalid("Format data tidak sesuai.");
   return value as Record<string, unknown>;
 }
-function field(value: unknown, label: string, max: number, min = 1) {
+export function field(value: unknown, label: string, max: number, min = 1) {
   if (typeof value !== "string") invalid(`Periksa ${label}.`);
   const clean = value.trim();
   if (clean.length < min || clean.length > max) invalid(`Periksa ${label} (maksimal ${max} karakter).`);
   return clean;
 }
-function itemLabel(value: unknown) { return field(value, "nama dan varian barang", 90).replace(/\s+/g, " "); }
+export function itemLabel(value: unknown) { return field(value, "nama dan varian barang", 90).replace(/\s+/g, " "); }
 export function branchName(value: unknown) { return field(value, "nama cabang", 60).replace(/\s+/g, " ").toUpperCase(); }
-function amount(value: unknown, min: number, label = "jumlah", max = 1_000_000) {
+export function amount(value: unknown, min: number, label = "jumlah", max = 1_000_000) {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < min || value > max) invalid(`Periksa ${label}. Isi bilangan bulat ${min} sampai ${max}.`);
   return value;
 }
-function identifier(value: unknown) {
+export function identifier(value: unknown) {
   if (typeof value !== "string" || !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(value)) invalid("Identitas transaksi tidak valid. Muat ulang halaman.");
   return value.toLowerCase();
 }

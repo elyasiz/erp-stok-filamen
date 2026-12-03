@@ -164,6 +164,120 @@ test("accessory requests, partial deliveries, physical counts, reports and coach
   assert.equal((await route.GET(request(`${path}?from=2026-02-31&to=2026-03-07`))).status, 400);
 });
 
+test("procurement follows center approval, dispatch and partial receipt with one shared stock ledger", async () => {
+  const root = await owner();
+  const coach = await addUser(root.user, "pemohon@tidigo.test");
+  const other = await addUser(root.user, "lain@tidigo.test");
+  const admin = await addUser(root.user, "pusat@tidigo.test", "ADMIN");
+  const branch = "CENTER UJI PENGADAAN", path = "/api/v1/procurement";
+  const route = load("src/app/api/v1/procurement/route.ts"), accessories = load("src/app/api/v1/accessories/route.ts");
+  const send = (body) => route.POST(request(path, "POST", { id: nodeCrypto.randomUUID(), ...body }));
+  const page = async (query = "") => (await route.GET(request(path + "?branch=" + encodeURIComponent(branch) + query))).json();
+  const stock = async () => (await accessories.GET(request("/api/v1/accessories?branch=" + encodeURIComponent(branch)))).json();
+  const acc = (body) => accessories.POST(request("/api/v1/accessories", "POST", { id: nodeCrypto.randomUUID(), branch, ...body }));
+  assert.equal((await route.GET(request(path))).status, 401);
+  await login(coach.email);
+  const id = nodeCrypto.randomUUID();
+  const order = { id, action: "submit", branch: "center  uji pengadaan", category: "ACCESSORY", label: "Pengait biru", quantity: 5, note: "Proyek uji A", neededOn: "2027-02-16" };
+  assert.equal((await send(order)).status, 201);
+  assert.equal((await send(order)).status, 201);
+  assert.equal((await send({ ...order, quantity: 6 })).status, 409);
+  assert.equal((await send({ ...order, neededOn: "2027-02-31" })).status, 400);
+  assert.equal((await send({ action: "approve", requestId: id })).status, 403);
+  assert.equal((await send({ action: "receive", requestId: id, quantity: 1 })).status, 409);
+  assert.equal((await stock()).ready, false);
+  const [row] = (await page("&status=SUBMITTED")).rows;
+  assert.equal(row.branch, branch);
+  assert.equal(row.actor, coach.name);
+  assert.equal(row.neededOn, "2027-02-16");
+  await login(other.email);
+  assert.equal((await page()).rows.length, 0);
+  assert.equal((await send({ action: "receive", requestId: id, quantity: 1 })).status, 404);
+  await login(admin.email);
+  const directReceipt = { kind: "move", reason: "IN", label: order.label, quantity: 1, note: "Kiriman contoh", requestId: id };
+  assert.equal((await send({ action: "ship", requestId: id })).status, 409);
+  assert.equal((await send({ action: "approve", requestId: id })).status, 201);
+  assert.equal((await send({ action: "ship", requestId: id, note: "Surat jalan uji" })).status, 201);
+  assert.equal((await page()).rows[0].needsOpening, true);
+  assert.equal((await page()).rows[0].canConfirm, false);
+  assert.equal((await send({ action: "receive", requestId: id, quantity: 1 })).status, 409);
+  assert.equal((await acc({ kind: "setup", items: [{ label: order.label, quantity: 2 }], report: { longCount: null, shortCount: null, note: "" } })).status, 201);
+  assert.equal((await stock()).needs[0].status, "SENT");
+  await login(coach.email);
+  assert.equal((await page()).rows[0].canConfirm, true);
+  const receipt = { action: "receive", requestId: id, quantity: 2, note: "Paket pertama", id: nodeCrypto.randomUUID() };
+  const repeats = await Promise.all([send(receipt), send(receipt)]);
+  assert.deepEqual(repeats.map(r => r.status), [201, 201]);
+  assert.equal((await page("&status=PARTIAL")).rows[0].received, 2);
+  assert.equal((await send({ action: "receive", requestId: id, quantity: 4 })).status, 409);
+  await login(admin.email);
+  const competing = await Promise.all([acc({ ...directReceipt, quantity: 3 }), send({ action: "receive", requestId: id, quantity: 3, note: "Kiriman contoh" })]);
+  assert.deepEqual(competing.map(r => r.status).sort(), [201, 409]);
+  const done = (await page("&status=RECEIVED")).rows[0];
+  assert.equal(done.received, 5);
+  assert.deepEqual(done.history.map(event => event.action), ["submit", "approve", "ship", "receive", "receive"]);
+  assert.equal(done.history[3].actor, coach.name);
+  assert.equal(done.canConfirm, false);
+  assert.equal((await stock()).stock[0].quantity, 7);
+});
+
+test("procurement filters multiple centers, preserves direct needs and keeps general receipts out of stock", async () => {
+  const root = await owner(); jar.set(auth.sessionCookie, root.token);
+  const route = load("src/app/api/v1/procurement/route.ts"), acc = load("src/app/api/v1/accessories/route.ts");
+  const path = "/api/v1/procurement", central = "CENTER UJI UMUM", second = "CENTER UJI TIMUR";
+  const send = (body) => route.POST(request(path, "POST", { id: nodeCrypto.randomUUID(), ...body }));
+  const list = async (branch, status) => (await route.GET(request(path + "?branch=" + encodeURIComponent(branch) + (status ? "&status=" + status : "")))).json();
+  const writeStock = (body) => acc.POST(request("/api/v1/accessories", "POST", { id: nodeCrypto.randomUUID(), branch: central, ...body }));
+  const general = { id: nodeCrypto.randomUUID(), action: "submit", branch: central, label: "Papan uji", category: "GENERAL", unit: "pak", quantity: 2, note: "Persiapan kelas" };
+  assert.equal((await send(general)).status, 201);
+  const filament = { ...general, id: nodeCrypto.randomUUID(), branch: second, category: "FILAMENT", unit: "spool" };
+  assert.equal((await send(filament)).status, 201);
+  assert.equal((await send({ action: "reject", requestId: filament.id })).status, 400);
+  assert.equal((await send({ action: "reject", requestId: filament.id, note: "Spesifikasi belum lengkap" })).status, 201);
+  assert.equal((await send({ action: "ship", requestId: filament.id })).status, 409);
+  assert.equal((await list(second, "REJECTED")).rows[0].history[1].note, "Spesifikasi belum lengkap");
+  assert.equal((await list(central, "REJECTED")).rows.length, 0);
+  assert.equal((await send({ action: "approve", requestId: general.id })).status, 201);
+  assert.equal((await send({ action: "ship", requestId: general.id })).status, 201);
+  assert.equal((await send({ action: "receive", requestId: general.id, quantity: 2 })).status, 201);
+  assert.equal((await list(central)).rows[0].status, "RECEIVED");
+  assert.equal((await writeStock({ kind: "setup", items: [{ label: "Kancing uji", quantity: 1 }], report: { longCount: null, shortCount: null, note: "" } })).status, 201);
+  const legacy = { id: nodeCrypto.randomUUID(), kind: "need", label: "Kancing uji", quantity: 4, note: "Permintaan terdahulu" };
+  assert.equal((await writeStock(legacy)).status, 201);
+  assert.equal((await list(central, "DIRECT")).rows[0].id, legacy.id);
+  assert.equal((await send({ action: "receive", requestId: legacy.id, quantity: 4 })).status, 201);
+  const state = await (await acc.GET(request("/api/v1/accessories?branch=" + encodeURIComponent(central)))).json();
+  assert.equal(state.stock.length, 1);
+  assert.equal(state.stock[0].quantity, 5);
+  assert.equal(state.needs.length, 1);
+  assert.equal(state.needs[0].status, "RECEIVED");
+  const pending = { ...general, id: nodeCrypto.randomUUID(), category: "ACCESSORY", label: "Kancing uji" };
+  assert.equal((await send(pending)).status, 201);
+  assert.equal((await writeStock({ kind: "move", reason: "IN", label: pending.label, requestId: pending.id, quantity: 1, note: "Belum dikirim" })).status, 409);
+  assert.equal((await send({ action: "reject", requestId: pending.id, note: "Ditunda untuk kelas berikut" })).status, 201);
+  assert.equal((await writeStock({ kind: "move", reason: "IN", label: pending.label, requestId: pending.id, quantity: 1, note: "Masih ditolak" })).status, 409);
+  assert.equal((await route.GET(request(path + "?status=typo"))).status, 400);
+  assert.equal((await route.GET(request(path + "?before=-7"))).status, 400);
+});
+
+test("procurement cursor keeps the next page within the same center without duplicating requests", async () => {
+  const root = await owner(); jar.set(auth.sessionCookie, root.token);
+  const route = load("src/app/api/v1/procurement/route.ts"), path = "/api/v1/procurement", branch = "UJI HALAMAN";
+  const ids = [];
+  for (let i = 1; i <= 31; i++) {
+    const id = nodeCrypto.randomUUID();
+    assert.equal((await route.POST(request(path, "POST", { id, branch, action: "submit", label: "Barang " + i,
+      category: "GENERAL", unit: "buah", quantity: 1, note: "Contoh paginasi" }))).status, 201);
+    ids.push(id);
+  }
+  const url = path + "?branch=" + encodeURIComponent(branch);
+  const first = await (await route.GET(request(url))).json();
+  const second = await (await route.GET(request(url + "&before=" + first.next))).json();
+  assert.equal(first.rows.length, 30);
+  assert.deepEqual([...first.rows, ...second.rows].map(row => row.id), ids.reverse());
+  assert.equal(second.next, null);
+});
+
 test("first Owner requires the private activation code and setup closes atomically",async()=> {
   assert.equal((await accounts.accountSetupStatus()).setupRequired,true);
   const input={name:"Owner",email:"OWNER@tidigo.test",password,role:"COACH"};
