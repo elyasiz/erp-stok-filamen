@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { initialCatalog, movementLabels, outgoing, readWhatsAppReport, type AccessoryState, type BranchReport, type Reason, type SupplyRequest } from "@/lib/accessory-data";
+import { ProcurementDateField } from "./procurement-date-field";
 
 export type SubmitAction = (fields: Record<string, unknown>) => Promise<void>;
 type FormActions = { save: SubmitAction; busy: boolean };
@@ -99,10 +100,15 @@ export function MovementForm({ state, manager, selected, request, save, busy }: 
 }
 export function NeedForm({ state, save, busy }: FormActions & { state: AccessoryState }) {
   const [label, setLabel] = useState(""), [quantity, setQuantity] = useState(""), [note, setNote] = useState("");
-  return <form className="acc-form" onSubmit={e => { e.preventDefault(); void save({ kind: "need", label, quantity: Number(quantity), note }); }}>
+  return <form className="acc-form" onSubmit={e => {
+    e.preventDefault();
+    const neededOn = new FormData(e.currentTarget).get("neededOn");
+    void save({ kind: "need", label, quantity: Number(quantity), neededOn, note });
+  }}>
     <label>Barang dan varian yang dibutuhkan<input required maxLength={90} list="acc-need-items" value={label} onChange={e => setLabel(e.target.value)} placeholder="Contoh: Ring besi · Biru" />
       <datalist id="acc-need-items">{state.stock.map(row => <option key={row.label} value={row.label} />)}</datalist></label>
     <label>Jumlah yang diminta<input type="number" required min="1" max="1000000" step="1" value={quantity} onChange={e => setQuantity(e.target.value)} /></label>
+    <ProcurementDateField />
     <label>Alasan kebutuhan<textarea required minLength={3} maxLength={500} value={note} onChange={e => setNote(e.target.value)} placeholder="Contoh: pengambilan hasil cetak tertunda karena warna ring." /></label>
     <button className="button primary" disabled={busy}>Simpan pengajuan</button>
   </form>;

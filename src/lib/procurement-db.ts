@@ -3,7 +3,7 @@ import { accessoryCommandIsReplay, ensureAccessorySchema } from "./accessory-db"
 import { AccessoryError } from "./accessory-input";
 import { isStaff, type Actor } from "./account-types";
 import { accountSql } from "./audit-db";
-import { canReceive, type ProcurementPage } from "./procurement-data";
+import { canReceive, procurementDateMessage, procurementLeadDays, type ProcurementPage } from "./procurement-data";
 import type { ProcurementCommand, procurementFilter } from "./procurement-input";
 
 let schema: Promise<void> | null = null;
@@ -56,7 +56,8 @@ export async function saveProcurement(command: ProcurementCommand, actor: Actor)
       sql`insert into accessory_commands(id,branch,actor_id,actor_name,payload)
         values(${id},${branch},${actor.id},${actor.name},${payload}::jsonb)`,
       sql`insert into accessory_needs(id,branch,label,quantity,unit,needed_on,category,stage)
-        values(${id},${branch},${label},${quantity},${unit},${neededOn}::date,${category},'SUBMITTED')`,
+        select id,branch,${label},${quantity},${unit},tidigo_procurement_due(${neededOn}::date,at,${procurementLeadDays}),${category},'SUBMITTED'
+        from accessory_commands where id=${id}`,
     );
   } else {
     queries.push(
@@ -71,6 +72,7 @@ export async function saveProcurement(command: ProcurementCommand, actor: Actor)
     const failure = error as { code?: string; message?: string };
     if (failure.code === "23505" && await accessoryCommandIsReplay(id, actor, payload)) return;
     const detail = failure.message ?? "";
+    if (detail.includes("PROCUREMENT_LEAD_TIME")) throw new AccessoryError(400, procurementDateMessage);
     if (detail.includes("PROCUREMENT_NOT_FOUND")) throw new AccessoryError(404, "Pengajuan tidak ditemukan.");
     if (detail.includes("PROCUREMENT_STAFF")) throw new AccessoryError(403, "Tindakan ini memerlukan Admin Stok atau Owner.");
     if (detail.includes("PROCUREMENT_STAGE")) throw new AccessoryError(409, "Status pengajuan sudah berubah atau belum sesuai. Muat ulang daftar.");

@@ -134,7 +134,7 @@ test("accessory requests, partial deliveries, physical counts, reports and coach
   await login(coach.email);
   assert.equal((await send({ ...setup, branch: "Lainnya" })).status, 403);
   assert.equal((await send({ kind: "move", reason: "IN", label: "Ring · Biru", quantity: 2, note: "Barang datang" })).status, 403);
-  const need = { id: nodeCrypto.randomUUID(), kind: "need", label: "Ring · Biru", quantity: 4, note: "Pengambilan menunggu warna biru" };
+  const need = { id: nodeCrypto.randomUUID(), kind: "need", label: "Ring · Biru", quantity: 4, note: "Pengambilan menunggu warna biru", neededOn: load("procurement-data").earliestProcurementDate() };
   assert.equal((await send(need)).status, 201);
   assert.equal((await state()).stock.length, 1);
   assert.equal((await send({ kind: "move", reason: "DAMAGE", label: "Ring · Pink", quantity: 1, note: "Pengait rusak" })).status, 201);
@@ -164,6 +164,44 @@ test("accessory requests, partial deliveries, physical counts, reports and coach
   assert.equal((await route.GET(request(`${path}?from=2026-02-31&to=2026-03-07`))).status, 400);
 });
 
+test("H-14 uses Jakarta calendar dates across midnight, New Year and leap day", async () => {
+  const { earliestProcurementDate, procurementLeadDays } = load("procurement-data");
+  await load("accessory-db").ensureAccessorySchema();
+  for (const [instant, earliest, tooSoon] of [
+    ["2026-12-17T16:59:59Z", "2026-12-31", "2026-12-30"],
+    ["2026-12-17T17:00:00Z", "2027-01-01", "2026-12-31"],
+    ["2028-02-15T04:00:00Z", "2028-02-29", "2028-02-28"],
+  ]) {
+    assert.equal(earliestProcurementDate(new Date(instant)), earliest);
+    const check = day => db.query("select tidigo_procurement_due($1::date,$2::timestamptz,$3::integer)::text as day", [day, instant, procurementLeadDays]);
+    assert.equal((await check(earliest)).rows[0].day, earliest);
+    await assert.rejects(check(tooSoon), /PROCUREMENT_LEAD_TIME/);
+  }
+});
+
+test("both request routes require H-14, roll back rejected submissions and accept a corrected retry", async () => {
+  const root = await owner(); jar.set(auth.sessionCookie, root.token);
+  const branch = "CENTER UJI H14";
+  const send = (api, body) => load(`src/app/api/v1/${api}/route.ts`).POST(request(`/api/v1/${api}`, "POST", { branch, ...body }));
+  assert.equal((await send("accessories", { id: nodeCrypto.randomUUID(), kind: "setup", items: [{ label: "Pengait uji", quantity: 0 }], report: { longCount: null, shortCount: null, note: "" } })).status, 201);
+  const coach = await addUser(root.user);
+  await login(coach.email);
+  const { rows: [dates] } = await db.query("select (d + 13)::text as early, (d + 14)::text as allowed from (select (now() at time zone 'Asia/Jakarta')::date as d) calendar");
+  for (const api of ["procurement", "accessories"]) {
+    const body = { id: nodeCrypto.randomUUID(), label: "Pengait uji", quantity: 2, note: "Persiapan kelas",
+      ...(api === "procurement" ? { action: "submit", category: "ACCESSORY" } : { kind: "need" }) };
+    for (const neededOn of [undefined, "", dates.early, "2020-01-01", "2026-02-30"]) {
+      const response = await send(api, { ...body, neededOn });
+      assert.equal(response.status, 400);
+      assert.match((await response.json()).message, /H-14|Tanggal kebutuhan tidak valid/);
+    }
+    assert.equal((await db.query("select id from accessory_commands where id=$1", [body.id])).rows.length, 0);
+    assert.equal((await send(api, { ...body, neededOn: dates.allowed })).status, 201);
+    assert.equal((await send(api, { ...body, neededOn: dates.allowed })).status, 201);
+    assert.equal((await db.query("select needed_on::text as day from accessory_needs where id=$1", [body.id])).rows[0].day, dates.allowed);
+  }
+});
+
 test("procurement follows center approval, dispatch and partial receipt with one shared stock ledger", async () => {
   const root = await owner();
   const coach = await addUser(root.user, "pemohon@tidigo.test");
@@ -178,7 +216,7 @@ test("procurement follows center approval, dispatch and partial receipt with one
   assert.equal((await route.GET(request(path))).status, 401);
   await login(coach.email);
   const id = nodeCrypto.randomUUID();
-  const order = { id, action: "submit", branch: "center  uji pengadaan", category: "ACCESSORY", label: "Pengait biru", quantity: 5, note: "Proyek uji A", neededOn: "2027-02-16" };
+  const order = { id, action: "submit", branch: "center  uji pengadaan", category: "ACCESSORY", label: "Pengait biru", quantity: 5, note: "Proyek uji A", neededOn: load("procurement-data").earliestProcurementDate() };
   assert.equal((await send(order)).status, 201);
   assert.equal((await send(order)).status, 201);
   assert.equal((await send({ ...order, quantity: 6 })).status, 409);
@@ -189,7 +227,7 @@ test("procurement follows center approval, dispatch and partial receipt with one
   const [row] = (await page("&status=SUBMITTED")).rows;
   assert.equal(row.branch, branch);
   assert.equal(row.actor, coach.name);
-  assert.equal(row.neededOn, "2027-02-16");
+  assert.equal(row.neededOn, order.neededOn);
   await login(other.email);
   assert.equal((await page()).rows.length, 0);
   assert.equal((await send({ action: "receive", requestId: id, quantity: 1 })).status, 404);
@@ -228,7 +266,7 @@ test("procurement filters multiple centers, preserves direct needs and keeps gen
   const send = (body) => route.POST(request(path, "POST", { id: nodeCrypto.randomUUID(), ...body }));
   const list = async (branch, status) => (await route.GET(request(path + "?branch=" + encodeURIComponent(branch) + (status ? "&status=" + status : "")))).json();
   const writeStock = (body) => acc.POST(request("/api/v1/accessories", "POST", { id: nodeCrypto.randomUUID(), branch: central, ...body }));
-  const general = { id: nodeCrypto.randomUUID(), action: "submit", branch: central, label: "Papan uji", category: "GENERAL", unit: "pak", quantity: 2, note: "Persiapan kelas" };
+  const general = { id: nodeCrypto.randomUUID(), action: "submit", branch: central, label: "Papan uji", category: "GENERAL", unit: "pak", quantity: 2, note: "Persiapan kelas", neededOn: load("procurement-data").earliestProcurementDate() };
   assert.equal((await send(general)).status, 201);
   const filament = { ...general, id: nodeCrypto.randomUUID(), branch: second, category: "FILAMENT", unit: "spool" };
   assert.equal((await send(filament)).status, 201);
@@ -243,6 +281,10 @@ test("procurement filters multiple centers, preserves direct needs and keeps gen
   assert.equal((await list(central)).rows[0].status, "RECEIVED");
   assert.equal((await writeStock({ kind: "setup", items: [{ label: "Kancing uji", quantity: 1 }], report: { longCount: null, shortCount: null, note: "" } })).status, 201);
   const legacy = { id: nodeCrypto.randomUUID(), kind: "need", label: "Kancing uji", quantity: 4, note: "Permintaan terdahulu" };
+  // An undated request saved before H-14 remains eligible for replay and receipt.
+  await db.query("insert into accessory_commands(id,branch,actor_id,actor_name,payload) values($1,$2,$3,$4,$5::jsonb)",
+    [legacy.id, central, root.user.id, root.user.name, JSON.stringify({ ...legacy, branch: central })]);
+  await db.query("insert into accessory_needs(id,branch,label,quantity) values($1,$2,$3,$4)", [legacy.id, central, legacy.label, legacy.quantity]);
   assert.equal((await writeStock(legacy)).status, 201);
   assert.equal((await list(central, "DIRECT")).rows[0].id, legacy.id);
   assert.equal((await send({ action: "receive", requestId: legacy.id, quantity: 4 })).status, 201);
@@ -267,7 +309,7 @@ test("procurement cursor keeps the next page within the same center without dupl
   for (let i = 1; i <= 31; i++) {
     const id = nodeCrypto.randomUUID();
     assert.equal((await route.POST(request(path, "POST", { id, branch, action: "submit", label: "Barang " + i,
-      category: "GENERAL", unit: "buah", quantity: 1, note: "Contoh paginasi" }))).status, 201);
+      category: "GENERAL", unit: "buah", quantity: 1, note: "Contoh paginasi", neededOn: load("procurement-data").earliestProcurementDate() }))).status, 201);
     ids.push(id);
   }
   const url = path + "?branch=" + encodeURIComponent(branch);

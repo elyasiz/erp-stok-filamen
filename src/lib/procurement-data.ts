@@ -1,3 +1,14 @@
+import { jakartaDay } from "./accessory-data";
+
+export const procurementLeadDays = 14;
+export const procurementDateMessage = `Pilih tanggal kebutuhan minimal ${procurementLeadDays} hari kalender setelah tanggal pengajuan (H-${procurementLeadDays}, WIB).`;
+
+export function earliestProcurementDate(now = new Date()) {
+  const day = new Date(`${jakartaDay(now)}T00:00:00Z`);
+  day.setUTCDate(day.getUTCDate() + procurementLeadDays);
+  return day.toISOString().slice(0, 10);
+}
+
 export const categoryLabels = {
   ACCESSORY: "Aksesori workshop",
   FILAMENT: "Filamen",

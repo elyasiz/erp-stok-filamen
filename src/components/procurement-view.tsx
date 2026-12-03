@@ -4,8 +4,9 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ChevronDown, ClipboardList, Plus, RefreshCw, X } from "lucide-react";
 import { isStaff } from "@/lib/account-types";
 import { initialCatalog } from "@/lib/accessory-data";
-import { actionLabels, canReceive, categoryLabels, statusLabels, type Category, type ProcurementPage, type ProcurementRow } from "@/lib/procurement-data";
+import { actionLabels, canReceive, categoryLabels, procurementLeadDays, statusLabels, type Category, type ProcurementPage, type ProcurementRow } from "@/lib/procurement-data";
 import { useAuth } from "./auth-provider";
+import { ProcurementDateField } from "./procurement-date-field";
 import { formatDate } from "./report-state";
 import "./accessories.css";
 import "./procurement.css";
@@ -43,7 +44,7 @@ function RequestForm({ centers, center, busy, onClose, save }: { centers: string
           <input key={category} name="unit" required maxLength={20} defaultValue={category === "FILAMENT" ? "spool" : "buah"} list="proc-units" />}</label>
         <datalist id="proc-units">{["buah", "pak", "kotak", "set", "spool", "refill", "rol"].map(unit => <option key={unit} value={unit} />)}</datalist>
       </div>
-      <label>Dibutuhkan tanggal (opsional)<input type="date" name="neededOn" /></label>
+      <ProcurementDateField />
       <label>Alasan kebutuhan<textarea name="note" required minLength={3} maxLength={500} rows={2} placeholder="Untuk kegiatan apa barang ini dibutuhkan?" /></label>
       <button className="button primary" type="submit">{busy ? "Menyimpan…" : "Kirim pengajuan"}</button>
     </fieldset></form>
@@ -142,7 +143,7 @@ export default function ProcurementView({ onOpenReceipts }: { onOpenReceipts: ()
 
   const page = current?.page;
   return <div className="acc-workspace proc-workspace">
-    <div className="module-heading"><div><h1>Pengadaan Barang</h1><p>{manager ? "Kelola permintaan barang dari setiap center sampai kiriman diterima." : "Ajukan kebutuhan center dan konfirmasi jumlah barang yang tiba."}</p></div>
+    <div className="module-heading"><div><h1>Pengadaan Barang</h1><p>Ajukan kebutuhan center paling lambat H-{procurementLeadDays}, yaitu {procurementLeadDays} hari kalender sebelum barang dibutuhkan.</p></div>
       {!form && <button className="button primary" disabled={busy} onClick={() => { setForm(true); setExpanded(""); setError(""); setNotice(""); }}><Plus size={17} />Ajukan barang</button>}</div>
     {notice && <div role="status" className="acc-message">{notice}</div>}
     {error && <div role="alert" className="acc-message acc-error">{error}</div>}

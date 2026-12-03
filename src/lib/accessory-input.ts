@@ -9,7 +9,7 @@ type Movement = { kind: "move"; label: string; reason: Exclude<Reason, "OPEN">; 
 export type AccessoryCommand = Base & (
   | { kind: "setup"; items: StockLine[]; report: BranchReport }
   | { kind: "report"; previousReport: string; report: BranchReport }
-  | { kind: "need"; label: string; quantity: number; note: string }
+  | { kind: "need"; label: string; quantity: number; note: string; neededOn?: string }
   | Movement
 );
 
@@ -65,7 +65,7 @@ export function parseAccessoryCommand(value: unknown, actor: Actor): AccessoryCo
   }
   const label = itemLabel(raw.label);
   const note = field(raw.note, "keterangan kegiatan atau referensi", 500, 3);
-  if (raw.kind === "need") return { ...base, kind: "need", label, note, quantity: amount(raw.quantity, 1) };
+  if (raw.kind === "need") return { ...base, kind: "need", label, note, quantity: amount(raw.quantity, 1), neededOn: readNeededOn(raw.neededOn) ?? undefined };
   if (raw.kind !== "move" || typeof raw.reason !== "string" || raw.reason === "OPEN" || !Object.hasOwn(movementLabels, raw.reason)) invalid("Pilih jenis transaksi yang tersedia.");
   const reason = raw.reason as Movement["reason"];
   if (!outgoing.includes(reason)) staffOnly(actor);
@@ -75,13 +75,23 @@ export function parseAccessoryCommand(value: unknown, actor: Actor): AccessoryCo
     requestId: raw.requestId == null ? null : identifier(raw.requestId) };
 }
 
+function calendarDay(text: string, message: string) {
+  const time = Date.parse(`${text}T00:00:00Z`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text) || text.startsWith("0000") || !Number.isFinite(time) || new Date(time).toISOString().slice(0, 10) !== text) invalid(message);
+  return time;
+}
+
+export function readNeededOn(value: unknown) {
+  // Keep old undated commands recognizable on retry. New inserts enforce the lead time.
+  if (value == null || value === "") return null;
+  if (typeof value !== "string") invalid("Tanggal kebutuhan tidak valid.");
+  const date = value.trim();
+  calendarDay(date, "Tanggal kebutuhan tidak valid.");
+  return date;
+}
+
 export function readPeriod(from: string, to: string) {
-  const day = (text: string) => {
-    const time = Date.parse(`${text}T00:00:00Z`);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(text) || !Number.isFinite(time) || new Date(time).toISOString().slice(0, 10) !== text) invalid("Tanggal laporan tidak valid.");
-    return time;
-  };
-  const span = day(to) - day(from);
+  const span = calendarDay(to, "Tanggal laporan tidak valid.") - calendarDay(from, "Tanggal laporan tidak valid.");
   if (span < 0 || span > 365 * 86400000) invalid("Pilih rentang tanggal yang berurutan, maksimal satu tahun.");
   return { from, to };
 }

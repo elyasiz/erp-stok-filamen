@@ -3,6 +3,7 @@ import { accountSql } from "./audit-db";
 import { isStaff, type Actor } from "./account-types";
 import type { AccessoryState, BranchReport } from "./accessory-data";
 import { AccessoryError, type AccessoryCommand } from "./accessory-input";
+import { procurementDateMessage, procurementLeadDays } from "./procurement-data";
 
 let schema: Promise<void> | null = null;
 export function ensureAccessorySchema() {
@@ -34,6 +35,14 @@ export function ensureAccessorySchema() {
         add column if not exists unit text not null default 'unit',
         add column if not exists needed_on date,
         add column if not exists stage text not null default 'DIRECT' check (stage in ('DIRECT','SUBMITTED','APPROVED','SENT','REJECTED'))`,
+      sql`create or replace function tidigo_procurement_due(p_needed date, p_submitted timestamptz, p_days integer)
+        returns date language plpgsql as $body$
+        begin
+          if p_needed is null or p_needed < (p_submitted at time zone 'Asia/Jakarta')::date + p_days then
+            raise exception 'PROCUREMENT_LEAD_TIME';
+          end if;
+          return p_needed;
+        end $body$`,
       sql`create index if not exists accessory_commands_request on accessory_commands ((payload->>'requestId')) where payload ? 'requestId'`,
       sql`create or replace view tidigo_procurement_requests as
         select n.id,n.branch,n.label,n.quantity,n.received,n.unit,n.category,n.needed_on,c.seq,c.at,c.actor_id,c.actor_name,
@@ -103,7 +112,9 @@ export async function saveAccessory(command: AccessoryCommand, actor: Actor) {
     for (const item of command.items) queries.push(sql`select tidigo_accessory_post(${id},${branch},${item.label},'OPEN',${item.quantity},'Saldo awal dikonfirmasi',null,null)`);
   } else if (kind === "need") {
     queries.push(sql`select tidigo_accessory_require_open(${branch})`);
-    queries.push(sql`insert into accessory_needs(id,branch,label,quantity) values(${id},${branch},${command.label},${command.quantity})`);
+    queries.push(sql`insert into accessory_needs(id,branch,label,quantity,needed_on)
+      select id,branch,${command.label},${command.quantity},tidigo_procurement_due(${command.neededOn ?? null}::date,at,${procurementLeadDays})
+      from accessory_commands where id=${id}`);
   } else if (kind === "move") {
     queries.push(sql`select tidigo_accessory_post(${id},${branch},${command.label},${command.reason},${command.quantity},${command.note},${command.expected},${command.requestId}::uuid)`);
   }
@@ -116,6 +127,7 @@ export async function saveAccessory(command: AccessoryCommand, actor: Actor) {
       if (detail.includes("accessory_one_opening")) throw new AccessoryError(409, "Saldo awal cabang ini sudah dibuat. Muat ulang data.");
     }
     if (detail.includes("accessory_commands_previous_report_key") || detail.includes("accessory_report_chain")) throw new AccessoryError(409, "Laporan cabang sudah berubah. Muat ulang sebelum memperbaruinya.");
+    if (detail.includes("PROCUREMENT_LEAD_TIME")) throw new AccessoryError(400, procurementDateMessage);
     if (detail.includes("ACCESSORY_SHORT_STOCK")) throw new AccessoryError(409, "Stok tidak cukup. Periksa saldo dan jumlah barang keluar.");
     if (detail.includes("ACCESSORY_STALE_COUNT")) throw new AccessoryError(409, "Saldo berubah sejak form dibuka. Muat ulang dan periksa hasil opname.");
     if (detail.includes("accessory_receipt_limit")) throw new AccessoryError(409, "Jumlah yang diterima melebihi sisa pengajuan. Muat ulang kebutuhan.");

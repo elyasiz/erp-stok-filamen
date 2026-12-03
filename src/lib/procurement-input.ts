@@ -1,5 +1,5 @@
 import { isStaff, type Actor } from "./account-types";
-import { AccessoryError, amount, branchName, field, identifier, itemLabel, readPeriod } from "./accessory-input";
+import { AccessoryError, amount, branchName, field, identifier, itemLabel, readNeededOn } from "./accessory-input";
 import { categoryLabels, statusLabels, type Category, type ProcurementStatus } from "./procurement-data";
 
 export type ProcurementCommand =
@@ -12,8 +12,7 @@ export function parseProcurement(raw: Record<string, unknown>, actor: Actor): Pr
   if (action === "submit") {
     if (typeof raw.category !== "string" || !Object.hasOwn(categoryLabels, raw.category)) throw new AccessoryError(400, "Pilih kategori barang.");
     const category = raw.category as Category;
-    const neededOn = raw.neededOn == null || raw.neededOn === "" ? null : field(raw.neededOn, "tanggal kebutuhan", 10);
-    if (neededOn) readPeriod(neededOn, neededOn);
+    const neededOn = readNeededOn(raw.neededOn);
     return { id, action, branch: branchName(raw.branch), label: itemLabel(raw.label), category, quantity: amount(raw.quantity, 1),
       unit: category === "ACCESSORY" ? "unit" : field(raw.unit, "satuan", 20), neededOn, note: field(raw.note, "alasan kebutuhan", 500, 3) };
   }
