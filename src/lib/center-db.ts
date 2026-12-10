@@ -1,0 +1,97 @@
+import "server-only";
+import { accountSql } from "./audit-db";
+import { isStaff, type Actor } from "./account-types";
+import { AccessoryError } from "./accessory-input";
+import type { CenterCount, CenterDetail, CenterEvent, CenterStock, Directory } from "./center-data";
+import type { centerCommand } from "./center-input";
+import { ensureCenterSchema } from "./center-schema";
+
+export async function centerDirectory(actor: Actor): Promise<Directory> {
+  await ensureCenterSchema();
+  const sql=accountSql(), staff=isStaff(actor);
+  const [branches, coaches]=await sql.transaction([
+    sql`select b.name, coalesce((select sum(i.remaining_grams) from center_spools s join inventory_items i on i.id=s.item_id where s.branch=b.name),0)::float8 grams,
+      coalesce((select sum(quantity) from accessory_balances where branch=b.name),0)::float8 units,
+      (select count(*)::int from tidigo_procurement_requests where branch=b.name and status in ('SENT','PARTIAL')) shipping
+      from accessory_branches b where ${staff} or exists(select 1 from center_coaches c where c.branch=b.name and c.user_id=${actor.id}) order by b.name`,
+    sql`select u.id,u.name,c.branch from app_users u left join center_coaches c on c.user_id=u.id where ${staff} and u.role='COACH' and u.status='ACTIVE' order by u.name`
+  ]);
+  return {branches:branches as Directory["branches"],coaches:coaches as Directory["coaches"]};
+}
+export async function centerDetail(branch:string,actor:Actor):Promise<CenterDetail> {
+  await ensureCenterSchema();
+  const sql=accountSql();
+  const [,stock,counts,history,info,linked]=await sql.transaction([
+    sql`select tidigo_center_assert(exists(select 1 from accessory_branches b where b.name=${branch} and
+      (${isStaff(actor)} or exists(select 1 from center_coaches c where c.branch=b.name and c.user_id=${actor.id}))),'CENTER_ACCESS')`,
+    sql`select 'accessory' kind,item_key key,label,'' code,'' color,quantity::float8 quantity,'' status from accessory_balances where branch=${branch}
+      union all select 'filament',i.id::text,i.product,i.code,i.color,i.remaining_grams::float8,i.status from inventory_items i join center_spools s on s.item_id=i.id where s.branch=${branch} order by kind,label,code`,
+    sql`select c.id,c.label,case when c.kind='filament' then 'g' else 'unit' end unit,c.book::float8,c.physical::float8,
+      m.data->>'note' note,m.actor_name actor,m.at,c.state,r.actor_name reviewer from center_counts c join center_commands m on m.id=c.id
+      left join center_commands r on r.id=c.review_id where m.branch=${branch} order by (c.state='PENDING') desc,m.at desc`,
+    sql`select * from (
+      select m.at,b.label,l.reason,l.delta::float8 delta,l.balance_after::float8 balance,'unit' unit,m.actor_name actor,l.note
+      from accessory_ledger l join accessory_commands m on m.id=l.command_id join accessory_balances b on b.branch=l.branch and b.item_key=l.item_key
+      where l.branch=${branch}
+      union all select h.at,h.label,coalesce(a.action,'GRAM'),h.delta::float8,h.balance::float8,'g',coalesce(a.actor_name,'Sistem ERP'),coalesce(nullif(a.reason,''),a.activity,'')
+      from center_gram_history h left join lateral (select e.action,e.reason,e.actor_name,s.activity_name activity from audit_events e
+        left join usage_sessions s on e.entity_type='usage' and s.id::text=e.entity_id
+        where e.created_at=h.at and ((e.entity_type='inventory' and e.entity_id=h.item_id::text) or exists
+          (select 1 from usage_session_items si where si.session_id=s.id and si.inventory_item_id=h.item_id)) limit 1) a on true where h.branch=${branch}
+      union all select (o.data->>'deliveryDay')::date::timestamp at time zone 'Asia/Jakarta',v->>'label','HISTORICAL_RECEIPT',
+        null::float8,null::float8,'unit',c.actor_name,concat(v->>'delivery',' unit diterima, sudah termasuk hitungan fisik.')
+        from center_openings o join center_commands c on c.id=o.command_id cross join lateral jsonb_array_elements(o.data->'accessories') v
+        where o.branch=${branch} and (v->>'delivery')::int>0
+      ) events order by at desc,label`,
+    sql`select (select count(*)::int from tidigo_procurement_requests where branch=${branch} and status in ('SENT','PARTIAL')) shipping,
+      exists(select 1 from accessory_commands where branch=${branch} and payload->>'kind'='setup') ready,
+      (select data from center_openings where branch=${branch}) snapshot`,
+    sql`select source_row from center_spools where branch=${branch} and source_row is not null`
+  ],{isolationLevel:"RepeatableRead",readOnly:true});
+  return {stock:stock as CenterStock[],counts:counts as CenterCount[],history:history as CenterEvent[],ready:info[0].ready,shipping:info[0].shipping,snapshot:info[0].snapshot,linkedRows:linked.map(r=>r.source_row)};
+}
+
+export async function saveCenter(cmd:ReturnType<typeof centerCommand>,actor:Actor) {
+  await ensureCenterSchema();
+  const {id,branch}=cmd, sql=accountSql(), data=JSON.stringify(cmd);
+  const q=[sql`select pg_advisory_xact_lock(hashtext(${branch}))`];
+  if(cmd.action==="create") q.push(sql`insert into accessory_branches(name) values(${branch}) on conflict do nothing`);
+  q.push(sql`select tidigo_center_assert(exists(select 1 from accessory_branches where name=${branch}) and
+    (${isStaff(actor)} or exists(select 1 from center_coaches where branch=${branch} and user_id=${actor.id} for share)),'CENTER_ACCESS')`,
+    sql`insert into center_commands(id,branch,actor_id,actor_name,data) values(${id},${branch},${actor.id},${actor.name},${data}::jsonb)`);
+  if(cmd.action==="use") q.push(sql`insert into accessory_commands(id,branch,actor_id,actor_name,payload) values(${id},${branch},${actor.id},${actor.name},${data}::jsonb)`,
+    sql`select tidigo_accessory_post(${id},${branch},${cmd.label},${cmd.reason},${cmd.quantity},${cmd.note},null,null)`);
+  if(cmd.action==="assign") q.push(sql`select tidigo_center_assert(exists(select 1 from app_users where id=${cmd.userId} and role='COACH' and status='ACTIVE'),'CENTER_COACH')`,
+    sql`insert into center_coaches(user_id,branch) values(${cmd.userId},${branch}) on conflict(user_id) do update set branch=excluded.branch`);
+  if(cmd.action==="snapshot") q.push(sql`insert into center_openings(branch,command_id,data,applied) values(${branch},${id},${JSON.stringify(cmd.data)}::jsonb,false)`);
+  if(cmd.action==="opening") {
+    q.push(sql`select tidigo_center_assert(exists(select 1 from center_openings where branch=${branch} and not applied and
+      (select array_agg(x->>'label' order by x->>'label') from jsonb_array_elements(data->'accessories') x)=
+      (select array_agg(x->>'label' order by x->>'label') from jsonb_array_elements(${JSON.stringify(cmd.items)}::jsonb) x)),'CENTER_OPENING')`,
+      sql`insert into accessory_commands(id,branch,actor_id,actor_name,payload) values(${id},${branch},${actor.id},${actor.name},jsonb_build_object('kind','setup','report','{"longCount":null,"shortCount":null,"note":""}'::jsonb))`);
+    for(const item of cmd.items) q.push(sql`select tidigo_accessory_post(${id},${branch},${item.label},'OPEN',${item.quantity},'Saldo fisik. Kiriman sebelum opname sudah termasuk.',null,null)`);
+    q.push(sql`update center_openings set applied=true where branch=${branch}`);
+  }
+  if(cmd.action==="link") q.push(sql`select tidigo_center_assert(${cmd.row}::int is null or exists(select 1 from center_openings where branch=${branch} and jsonb_array_length(data->'spools')>=${cmd.row}::int),'CENTER_SOURCE')`,
+    sql`with linked as (insert into center_spools(branch,item_id,source_row) select ${branch},id,${cmd.row}::int from inventory_items where upper(code)=${cmd.code} returning item_id)
+    select tidigo_center_assert(exists(select 1 from linked),'CENTER_BARCODE')`);
+  if(cmd.action==="count") {
+    if(cmd.kind==="accessory") q.push(sql`insert into center_counts(id,kind,item_key,label,book,physical)
+      select ${id},'accessory',item_key,label,quantity,${cmd.physical} from accessory_balances
+      where branch=${branch} and item_key=${cmd.key} and quantity=${cmd.book} for share`);
+    else q.push(sql`insert into center_counts(id,kind,item_key,label,book,physical)
+      select ${id},'filament',i.id::text,concat(i.code,' · ',i.color),i.remaining_grams,${cmd.physical} from center_spools s join inventory_items i on i.id=s.item_id
+      where s.branch=${branch} and i.id=${cmd.key} and i.remaining_grams=${cmd.book} and i.status not in ('IN_USE','NEEDS_WEIGHING') for share of i`);
+    q.push(sql`select tidigo_center_assert(exists(select 1 from center_counts where id=${id}),'CENTER_STALE')`);
+  }
+  if(cmd.action==="review") q.push(sql`select tidigo_review_count(${id},${cmd.countId},${branch},${cmd.approve})`);
+  try {await sql.transaction(q);}
+  catch(err) {
+    if((err as {code?:string}).code==="23505") {
+      const prior=await sql`select actor_id=${actor.id}::uuid and data=${data}::jsonb same from center_commands where id=${id}`;
+      if(prior[0]?.same) return;
+      throw new AccessoryError(409,"Saldo awal, baris opname, atau barcode ini sudah terdaftar. Muat ulang data.");
+    }
+    throw err;
+  }
+}

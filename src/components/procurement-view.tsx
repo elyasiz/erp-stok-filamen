@@ -18,7 +18,7 @@ const buttons: Record<NextAction, string> = { approve: "Setujui", reject: "Tolak
 const confirmations: Record<NextAction, string> = { approve: "Simpan persetujuan", reject: "Simpan penolakan", ship: "Simpan pengiriman", receive: "Simpan penerimaan" };
 const number = new Intl.NumberFormat("id-ID");
 
-function RequestForm({ centers, center, busy, onClose, save }: { centers: string[]; center: string; busy: boolean; onClose: () => void; save: Save }) {
+function RequestForm({ centers, center, fixed, busy, onClose, save }: { fixed?: boolean; centers: string[]; center: string; busy: boolean; onClose: () => void; save: Save }) {
   const [category, setCategory] = useState<Category>("ACCESSORY");
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -30,7 +30,7 @@ function RequestForm({ centers, center, busy, onClose, save }: { centers: string
     <button className="acc-icon" type="button" disabled={busy} onClick={onClose} aria-label="Tutup formulir"><X size={17} /></button></div>
     <form onSubmit={submit}><fieldset disabled={busy} className="acc-form proc-form">
       <div className="acc-columns">
-        <label>Center tujuan<input autoFocus name="branch" required maxLength={60} list="proc-centers" defaultValue={center} placeholder="Pilih atau ketik nama center" /></label>
+        <label>Center tujuan<input autoFocus name="branch" readOnly={fixed} required maxLength={60} list="proc-centers" defaultValue={center} placeholder="Pilih atau ketik nama center" /></label>
         <datalist id="proc-centers">{centers.map(name => <option key={name} value={name} />)}</datalist>
         <label>Kategori barang<select value={category} onChange={e => setCategory(e.target.value as Category)}>
           {Object.entries(categoryLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
@@ -89,13 +89,13 @@ function RequestDetail({ row, manager, busy, save, onOpenReceipts }: { row: Proc
   </div>;
 }
 
-export default function ProcurementView({ onOpenReceipts }: { onOpenReceipts: () => void }) {
+export default function ProcurementView({ onOpenReceipts, fixedCenter, initialAction, onChanged }: { onOpenReceipts: () => void; fixedCenter?: string; initialAction?: "submit" | "receive"; onChanged?: () => void }) {
   const { user } = useAuth();
   const manager = Boolean(user && isStaff(user));
-  const [center, setCenter] = useState(""), [status, setStatus] = useState("");
+  const [center, setCenter] = useState(fixedCenter ?? ""), [status, setStatus] = useState(initialAction === "receive" ? "IN_TRANSIT" : "");
   const [cursors, setCursors] = useState<string[]>([]), [revision, setRevision] = useState(0);
   const [centers, setCenters] = useState<string[]>([]), [entry, setEntry] = useState<{ key: string; page?: ProcurementPage; error?: string } | null>(null);
-  const [form, setForm] = useState(false), [expanded, setExpanded] = useState(""), [busy, setBusy] = useState(false);
+  const [form, setForm] = useState(initialAction === "submit"), [expanded, setExpanded] = useState(""), [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState(""), [error, setError] = useState("");
   const inFlight = useRef(false), pending = useRef<{ fingerprint: string; id: string } | null>(null);
   const query = new URLSearchParams({ branch: center, status, before: cursors.at(-1) ?? "" }).toString();
@@ -137,6 +137,7 @@ export default function ProcurementView({ onOpenReceipts }: { onOpenReceipts: ()
         setCursors([]);
       }
       setRevision(v => v + 1);
+      onChanged?.();
     } catch (err) { setError(err instanceof Error ? err.message : "Penyimpanan belum terkonfirmasi. Coba lagi."); }
     finally { inFlight.current = false; setBusy(false); }
   }
@@ -147,18 +148,18 @@ export default function ProcurementView({ onOpenReceipts }: { onOpenReceipts: ()
       {!form && <button className="button primary" disabled={busy} onClick={() => { setForm(true); setExpanded(""); setError(""); setNotice(""); }}><Plus size={17} />Ajukan barang</button>}</div>
     {notice && <div role="status" className="acc-message">{notice}</div>}
     {error && <div role="alert" className="acc-message acc-error">{error}</div>}
-    {form && <RequestForm centers={centers} center={center} busy={busy} save={save} onClose={() => { setForm(false); setError(""); }} />}
+    {form && <RequestForm fixed={!!fixedCenter} centers={centers} center={center} busy={busy} save={save} onClose={() => { setForm(false); setError(""); }} />}
     <section className="acc-panel">
       <div className="acc-section-head"><h2>{manager ? "Daftar pengajuan" : "Pengajuan saya"}</h2>
         <button type="button" disabled={busy} className="acc-icon" onClick={() => { setRevision(v => v + 1); setError(""); }} aria-label="Muat ulang daftar"><RefreshCw size={17} /></button></div>
-      <div className="proc-filters"><label className="acc-inline-field">Center<select value={center} disabled={busy} onChange={e => { setCenter(e.target.value); resetSelection(); }}>
+      <div className="proc-filters"><label className="acc-inline-field">Center<select value={center} disabled={busy || !!fixedCenter} onChange={e => { setCenter(e.target.value); resetSelection(); }}>
         <option value="">Semua center</option>{Array.from(new Set([...centers, ...(center ? [center] : [])])).sort().map(name => <option key={name}>{name}</option>)}</select></label>
         <label className="acc-inline-field">Status<select value={status} disabled={busy} onChange={e => { setStatus(e.target.value); resetSelection(); }}>
-          <option value="">Semua status</option>{Object.entries(statusLabels).map(([code, label]) => <option value={code} key={code}>{label}</option>)}</select></label></div>
+          <option value="">Semua status</option><option value="IN_TRANSIT">Kiriman berjalan</option>{Object.entries(statusLabels).map(([code, label]) => <option value={code} key={code}>{label}</option>)}</select></label></div>
       {current?.error ? <p className="acc-message acc-error" role="alert">{current.error} <button className="acc-text" onClick={() => setRevision(v => v + 1)}>Coba lagi</button></p> :
         !page ? <p className="acc-empty" role="status">Memuat pengajuan…</p> : page.rows.length === 0 ? <div className="proc-empty"><ClipboardList size={26} />
           <strong>{center || status ? "Belum ada pengajuan yang sesuai filter." : "Belum ada pengajuan barang."}</strong>
-          {(center || status) && <button className="acc-text" onClick={() => { setCenter(""); setStatus(""); resetSelection(); }}>Tampilkan semua pengajuan</button>}</div> :
+          {(center || status) && <button className="acc-text" onClick={() => { setCenter(fixedCenter ?? ""); setStatus(""); resetSelection(); }}>Tampilkan semua pengajuan</button>}</div> :
         <div className="proc-list">{page.rows.map(row => <article className="proc-request" key={row.id}>
           <button className="proc-summary" type="button" disabled={busy} aria-expanded={expanded === row.id} aria-controls={`proc-${row.id}`}
             onClick={() => { setExpanded(expanded === row.id ? "" : row.id); setError(""); }}>

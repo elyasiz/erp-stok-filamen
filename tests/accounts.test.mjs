@@ -56,6 +56,49 @@ async function addUser(owner, email="coach@tidigo.test",role="COACH") { const us
 async function login(email) { const result=await accounts.signInPassword(email,password); jar.set(auth.sessionCookie,result.token); return result; }
 async function stock(actor) { return inventory.createInventoryItem({code:`FLM-${nodeCrypto.randomUUID().slice(0,8).toUpperCase()}`,product:"PLA Basic",material:"PLA",color:"Black",packagingType:"WITH_SPOOL",remainingGrams:1000,status:"AVAILABLE",unitCost:125000,supplier:"Test supplier"},actor); }
 
+test("center stock reconciles a historical delivery once and protects counts during concurrent use", async () => {
+  const admin = (await owner()).user;
+  const coach = await addUser(admin), other = await addUser(admin,"other@tidigo.test");
+  const {saveCenter,centerDetail,centerDirectory}=load("center-db"), {centerCommand}=load("center-input");
+  const branch="CENTER TEST", id=()=>nodeCrypto.randomUUID();
+  const write=(action,data={},actor=admin)=>saveCenter(centerCommand({id:id(),branch,action,...data},actor),actor);
+  await write("create");
+  await write("assign",{userId:coach.id});
+  assert.equal((await centerDirectory(coach)).branches[0].name,branch);
+  await assert.rejects(centerDetail(branch,other),/CENTER_ACCESS/);
+  const doc={day:"2026-12-09",deliveryDay:"2026-12-08",accessories:[{label:"Part A",physical:12,delivery:8}],spools:[{brand:"Test",color:"Black",grams:250}]};
+  await write("snapshot",doc);
+  let state=await centerDetail(branch,coach);
+  assert.equal(state.stock.length,0);
+  assert.equal(state.history[0].delta,null);
+  const commandId=id();
+  const opening={id:commandId,items:[{label:"Part A",quantity:12}]};
+  await write("opening",opening);
+  await write("opening",opening);
+  state=await centerDetail(branch,coach);
+  assert.equal(state.stock[0].quantity,12);
+  const countId=id();
+  await write("count",{id:countId,kind:"accessory",key:"part a",book:12,physical:11,note:"Hitung fisik"},coach);
+  await write("use",{label:"Part A",reason:"CLASS8",quantity:2,note:"Kelas Senin"},coach);
+  await assert.rejects(write("review",{countId,approve:true}),/ACCESSORY_STALE_COUNT/);
+  await write("review",{countId,approve:false});
+  const second=id();
+  await write("count",{id:second,kind:"accessory",key:"part a",book:10,physical:9,note:"Hitung ulang"},coach);
+  assert.throws(()=>centerCommand({id:id(),branch,action:"review",countId:second,approve:true},coach),/Admin Stok/);
+  const review={id:id(),countId:second,approve:true};
+  await write("review",review); await write("review",review);
+  const spool=await stock(admin);
+  await write("link",{code:spool.code,row:1});
+  const weigh=id();await write("count",{id:weigh,kind:"filament",key:spool.id,book:1000,physical:250,note:"Timbang spool"},coach);
+  await write("review",{countId:weigh,approve:true});
+  state=await centerDetail(branch,admin);
+  assert.equal(state.stock.find(s=>s.kind==="accessory").quantity,9);
+  assert.equal(state.stock.find(s=>s.kind==="filament").quantity,250);
+  assert.equal(state.history.find(s=>s.reason==="CENTER_STOCKTAKE").delta,-750);
+  assert.equal(state.linkedRows[0],1);
+  assert.equal(state.counts.filter(c=>c.state==="APPROVED").length,2);
+});
+
 test("branch opening imports a workshop report once; only a confirmed movement explains a decrease", async () => {
   const admin = await owner();
   jar.set(auth.sessionCookie, admin.token);

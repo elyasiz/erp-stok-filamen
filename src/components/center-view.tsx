@@ -1,0 +1,100 @@
+"use client";
+import { useEffect, useRef, useState } from "react";
+import { Boxes, ClipboardCheck, History, MapPin, LayoutDashboard } from "lucide-react";
+import { useAuth } from "./auth-provider";
+import { isStaff } from "@/lib/account-types";
+import { centerLabel, type Directory, type CenterDetail, type CenterStock } from "@/lib/center-data";
+import { movementLabels, outgoing } from "@/lib/accessory-data";
+import { formatDate } from "./report-state";
+import type { ViewId } from "./modules";
+import ProcurementView from "./procurement-view";
+import CenterImport, { type SaveCenter } from "./center-import";
+import "./accessories.css";
+import "./center.css";
+
+const tabs=[["Ringkasan",LayoutDashboard],["Stok",Boxes],["Riwayat Stok",History],["Stok Opname",ClipboardCheck]] as const;
+const nf=new Intl.NumberFormat("id-ID");
+const unit=(s:CenterStock)=>s.kind==="filament"?"g":"unit";
+const stockName=(s:CenterStock)=>s.kind==="filament"?s.code+" · "+s.label+" "+s.color:s.label;
+const eventLabels:Record<string,string>={...movementLabels,HISTORICAL_RECEIPT:"Kiriman historis",CENTER_STOCKTAKE:"Koreksi opname",GRAM:"Perubahan gram",USAGE_COMPLETED:"Pemakaian filamen",USAGE_CORRECTION_APPROVED:"Koreksi penggunaan",STOCK_UPDATED:"Perubahan stok",STOCK_DELETED:"Spool dihapus"};
+async function read<T>(branch:string,signal:AbortSignal):Promise<T>{
+  const r=await fetch("/api/v1/centers"+(branch?"?"+new URLSearchParams({branch}):""),{cache:"no-store",signal});
+  const data=await r.json();if(!r.ok)throw new Error(data.message);return data;
+}
+function StockCountForm({stock,busy,save}:{stock:CenterStock[];busy:boolean;save:SaveCenter}){
+  const [key,setKey]=useState(""),[value,setValue]=useState(""),[note,setNote]=useState("");
+  const row=stock.find(s=>s.kind+":"+s.key===key);
+  return <form className="acc-form" onSubmit={async e=>{e.preventDefault();if(row && await save({action:"count",kind:row.kind,key:row.key,book:row.quantity,physical:Number(value),note},"Hitungan dikirim untuk diperiksa.")){setValue("");setNote("");setKey("");}}}>
+    <label>Barang yang dihitung<select required value={key} onChange={e=>{setKey(e.target.value);setValue("");}}><option value="">Pilih barcode atau perlengkapan</option>
+    {stock.map(s=><option key={s.kind+s.key} disabled={["IN_USE","NEEDS_WEIGHING"].includes(s.status)} value={s.kind+":"+s.key}>{stockName(s)}</option>)}</select></label>
+    {row && <><label>Jumlah fisik ({unit(row)})<input type="number" min="0" step={row.kind==="filament"?"0.01":"1"} required value={value} onChange={e=>setValue(e.target.value)}/></label>
+    <p>Saldo sistem {nf.format(row.quantity)} {unit(row)}{value!=="" && " · Selisih "+nf.format(Number(value)-row.quantity)+" "+unit(row)}</p>
+    <label>Catatan penghitungan<input required minLength={3} maxLength={300} value={note} onChange={e=>setNote(e.target.value)}/></label>
+    <button className="button primary" disabled={busy}>Kirim hasil hitung</button></>}
+  </form>;
+}
+export default function CenterView({onNavigate}:{onNavigate:(v:ViewId)=>void}){
+  const {user}=useAuth(), staff=!!user && isStaff(user);
+  const [dir,setDir]=useState<Directory|null>(null),[branch,setBranch]=useState(""),[entry,setEntry]=useState<{branch:string;data:CenterDetail}|null>(null);
+  const [tab,setTab]=useState("Ringkasan"),[action,setAction]=useState(""),[rev,setRev]=useState(0);
+  const [error,setError]=useState(""),[notice,setNotice]=useState(""),[busy,setBusy]=useState(false),[search,setSearch]=useState("");
+  const pending=useRef({key:"",id:""}), flight=useRef(false);
+  const selected=staff?branch:(dir?.branches[0]?.name??""),key=selected+"#"+rev,data=entry?.branch===selected?entry.data:null;
+  useEffect(()=>{const c=new AbortController();read<Directory>("",c.signal).then(r=>{if(!c.signal.aborted)setDir(r);}).catch(e=>{if(!c.signal.aborted)setError(e.message);});return()=>c.abort();},[rev]);
+  useEffect(()=>{if(!selected)return;const c=new AbortController();read<CenterDetail>(selected,c.signal).then(r=>{if(!c.signal.aborted)setEntry({branch:selected,data:r});}).catch(e=>{if(!c.signal.aborted)setError(e.message);});return()=>c.abort();},[key,selected]);
+  function choose(v:string){setBranch(v);setAction("");setTab("Ringkasan");setNotice("");setError("");setSearch("");}
+  const save:SaveCenter=async(values,msg)=>{
+    if(flight.current)return false;
+    flight.current=true;setBusy(true);setNotice("");setError("");
+    const body={branch:selected,...values},fingerprint=JSON.stringify(body);
+    if(pending.current.key!==fingerprint)pending.current={key:fingerprint,id:crypto.randomUUID()};
+    try{
+      const r=await fetch("/api/v1/centers",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...body,id:pending.current.id})});
+      const result=await r.json();if(!r.ok)throw new Error(result.message);
+      pending.current={key:"",id:""};setNotice(msg);setRev(v=>v+1);return true;
+    }catch(ex){setError(ex instanceof Error?ex.message:"Gagal menyimpan data.");return false;}
+    finally{setBusy(false);flight.current=false;}
+  };
+  const spools=data?.stock.filter(s=>s.kind==="filament")??[], accessories=data?.stock.filter(s=>s.kind==="accessory")??[];
+  const colors=new Map<string,number>();for(const s of spools)colors.set(s.color,(colors.get(s.color)??0)+s.quantity);
+  const lowColors=[...colors].filter(([,grams])=>grams<500), lowItems=accessories.filter(s=>s.quantity<=5);
+  const last=data?.counts.filter(r=>r.state==="APPROVED").sort((a,b)=>b.at.localeCompare(a.at))[0];
+  return <div className="acc-workspace center-workspace"><div className="module-heading"><div><h1>Stok Center</h1><p>{selected?centerLabel(selected):"Persediaan filamen dan perlengkapan workshop per center."}</p></div>
+    {staff && <label className="acc-branch"><MapPin size={17}/>Center<select aria-label="Pilih center" disabled={busy} value={selected} onChange={e=>choose(e.target.value)}><option value="">Semua center</option>{dir?.branches.map(b=><option key={b.name} value={b.name}>{centerLabel(b.name)}</option>)}</select></label>}</div>
+    {error && <p className="acc-message acc-error" role="alert">{error} <button className="acc-text" onClick={()=>{setError("");setRev(v=>v+1);}}>Muat ulang</button></p>}
+    {notice && <p className="acc-message" role="status">{notice}</p>}
+    {!dir && !error && <p role="status">Memuat center…</p>}
+    {dir && !selected && (staff?<><section className="acc-panel"><h2>Semua center</h2><div className="acc-scroll"><table className="acc-table"><thead><tr><th>Center</th><th>Filamen terdaftar</th><th>Perlengkapan</th><th>Kiriman berjalan</th></tr></thead><tbody>
+    {dir.branches.map(b=><tr key={b.name}><td><button className="acc-text" onClick={()=>choose(b.name)}>{centerLabel(b.name)}</button></td><td>{nf.format(b.grams)} g</td><td>{nf.format(b.units)} unit</td><td>{b.shipping}</td></tr>)}</tbody></table></div></section>
+    <details className="acc-panel"><summary>Tambah center</summary><form className="acc-form" onSubmit={async e=>{e.preventDefault();const name=String(new FormData(e.currentTarget).get("name")).trim().replace(/\s+/g," ").toUpperCase();if(await save({action:"create",branch:name},"Center tersedia."))choose(name);}}><label>Nama center<input required maxLength={60} name="name"/></label><button disabled={busy} className="button primary">Simpan center</button></form></details></>:<p className="acc-panel">Akun Anda belum terhubung ke center. Minta Admin Stok memilih akun Anda di Penugasan coach.</p>)}
+    {selected && !data && !error && <p role="status">Memuat stok {centerLabel(selected)}…</p>}
+    {data && <div key={selected} className="center-sections">
+    <nav className="acc-tabs" aria-label="Bagian stok center">{tabs.map(([title,Icon])=><button key={title} aria-current={tab===title?"page":undefined} className={tab===title?"active":""} onClick={()=>{setTab(title);setAction("");}}><Icon size={16}/>{title}</button>)}</nav>
+    {tab==="Ringkasan" && <><div className="acc-metrics"><div><span>Filamen terdaftar</span><strong>{nf.format(spools.reduce((n,s)=>n+s.quantity,0))} g</strong><small>{spools.length} barcode</small></div>
+      <div><span>Perlengkapan workshop</span><strong>{data.ready?nf.format(accessories.reduce((n,s)=>n+s.quantity,0))+" unit":"Belum disahkan"}</strong><small>{accessories.length} jenis terdaftar</small></div>
+      <div><span>Kiriman berjalan</span><strong>{data.shipping}</strong><small>Dikirim atau diterima sebagian</small></div></div>
+      <div className="acc-panel"><div className="acc-section-head"><h2>Operasional center</h2></div><div className="acc-tools">{["Catat pemakaian","Terima kiriman","Ajukan barang"].map(a=><button className="button secondary" key={a} onClick={()=>setAction(a===action?"":a)}>{a}</button>)}</div>
+      {action==="Catat pemakaian" && <><p><button className="acc-text" onClick={()=>onNavigate("usage-start")}>Mulai penggunaan filamen dengan barcode</button></p>
+      {accessories.length>0 && <form className="acc-form" onSubmit={async e=>{e.preventDefault();const form=e.currentTarget,f=new FormData(form);if(await save({action:"use",label:f.get("label"),quantity:Number(f.get("quantity")),reason:f.get("reason"),note:f.get("note")},"Pemakaian perlengkapan tercatat."))form.reset();}}>
+      <label>Perlengkapan<select required name="label">{accessories.map(s=><option key={s.key}>{s.label}</option>)}</select></label>
+      <div className="acc-columns"><label>Jumlah unit<input type="number" name="quantity" min="1" step="1" required/></label><label>Jenis pemakaian<select name="reason">{outgoing.map(r=><option key={r} value={r}>{movementLabels[r]}</option>)}</select></label></div>
+      <label>Kegiatan atau proyek<input name="note" minLength={3} maxLength={300} required/></label><button className="button primary" disabled={busy}>Simpan pemakaian</button></form>}</>}</div>
+      {(action==="Terima kiriman"||action==="Ajukan barang") && <ProcurementView onChanged={()=>setRev(v=>v+1)} key={action+selected} fixedCenter={selected} initialAction={action==="Ajukan barang"?"submit":"receive"} onOpenReceipts={()=>onNavigate("receipt")}/>}
+      <section className="acc-panel"><h2>Perlu perhatian</h2><p>Warna di bawah 500 g · {lowColors.length?lowColors.map(([color,g])=>color+" ("+nf.format(g)+" g)").join(", "):"Tidak ada pada stok terdaftar"}</p>
+      <p>Perlengkapan tersisa 5 unit atau kurang · {lowItems.length?lowItems.map(s=>s.label+" ("+s.quantity+")").join(", "):"Tidak ada pada stok terdaftar"}</p>
+      <p>Opname terakhir · {last?formatDate(last.at):data.snapshot?data.snapshot.day+" (dokumen awal)":"Belum ada"}</p></section>
+      {staff && <details className="acc-panel"><summary>Penugasan coach</summary><form className="acc-form" onSubmit={async e=>{e.preventDefault();await save({action:"assign",userId:new FormData(e.currentTarget).get("coach")},"Penugasan coach diperbarui.");}}><label>Coach untuk {centerLabel(selected)}<select required name="coach" defaultValue=""><option value="">Pilih akun coach</option>{dir?.coaches.map(c=><option value={c.id} key={c.id}>{c.name} · {c.branch?centerLabel(c.branch):"Belum ditugaskan"}</option>)}</select></label><button className="button secondary" disabled={busy}>Simpan penugasan</button></form></details>}</>}
+    {tab==="Stok" && <><label className="acc-form">Cari barang atau barcode<input type="search" value={search} onChange={e=>setSearch(e.target.value)}/></label>
+      {([["Filamen",spools],["Perlengkapan workshop",accessories]] as const).map(([title,items])=><section className="acc-panel" key={title}><h2>{title}</h2><div className="acc-scroll"><table className="acc-table"><thead><tr><th>Barang</th><th>Saldo</th></tr></thead><tbody>{items.filter(s=>stockName(s).toLowerCase().includes(search.toLowerCase())).map(s=><tr key={s.key}><td>{stockName(s)}</td><td>{nf.format(s.quantity)} {unit(s)}</td></tr>)}</tbody></table></div>{!items.length && <p className="acc-empty">Belum ada stok terdaftar.</p>}</section>)}
+      {data.snapshot && <section className="acc-panel"><h2>Filamen hasil opname {data.snapshot.day}</h2><div className="acc-scroll"><table className="acc-table"><thead><tr><th>Baris</th><th>Merek / warna</th><th>Berat fisik</th><th>Barcode ERP</th></tr></thead><tbody>{data.snapshot.spools.map((s,i)=><tr key={i}><td>{i+1}</td><td>{s.brand} · {s.color}</td><td>{s.grams} g</td><td>{data.linkedRows.includes(i+1)?"Terhubung":"Belum dicocokkan"}</td></tr>)}</tbody></table></div></section>}
+      {staff && <details className="acc-panel"><summary>Hubungkan barcode filamen</summary><form className="acc-form" onSubmit={async e=>{e.preventDefault();const form=e.currentTarget,f=new FormData(form);if(await save({action:"link",code:f.get("code"),row:Number(f.get("row"))||null},"Barcode terhubung ke center."))form.reset();}}>
+        <label>Barcode yang terdaftar di ERP<input name="code" required maxLength={40}/></label>{data.snapshot && <label>Baris fisik yang cocok<select name="row"><option value="">Spool di luar dokumen awal</option>{data.snapshot.spools.map((s,i)=>!data.linkedRows.includes(i+1)&&<option key={i} value={i+1}>{i+1}. {s.brand} {s.color} · {s.grams} g</option>)}</select></label>}
+        <button className="button primary" disabled={busy}>Hubungkan ke center</button></form><button className="acc-text" onClick={()=>onNavigate("inventory")}>Buka Stok filamen untuk mendaftarkan barcode baru</button></details>}</>}
+    {tab==="Riwayat Stok" && <section className="acc-panel"><h2>Riwayat stok center</h2>{data.history.length?<div className="acc-scroll"><table className="acc-table"><thead><tr><th>Waktu WIB / PIC</th><th>Barang / kegiatan</th><th>Perubahan</th><th>Saldo akhir</th></tr></thead><tbody>{data.history.map((r,i)=><tr key={i}><td>{formatDate(r.at)}<small>{r.actor}</small></td><td>{r.label}<small>{eventLabels[r.reason]??r.reason} · {r.note}</small></td><td>{r.delta==null?"Sudah termasuk opname":nf.format(r.delta)+" "+r.unit}</td><td>{r.balance==null?"—":nf.format(r.balance)+" "+r.unit}</td></tr>)}</tbody></table></div>:<p className="acc-empty">Belum ada riwayat stok.</p>}</section>}
+    {tab==="Stok Opname" && <>{staff && <CenterImport snapshot={data.snapshot} ready={data.ready} busy={busy} save={save}/>}
+      <section className="acc-panel"><h2>Catat hasil hitung fisik</h2><StockCountForm stock={data.stock} busy={busy} save={save}/></section><section className="acc-panel"><h2>Pemeriksaan hasil opname</h2>
+      {!data.counts.length && <p className="acc-empty">Belum ada hasil hitung yang diajukan.</p>}
+      {data.counts.map(c=><article className="center-count" key={c.id}><strong>{c.label}</strong><p>Sistem {c.book} · Fisik {c.physical} · Selisih {nf.format(c.physical-c.book)} {c.unit}</p><small>{c.actor} · {formatDate(c.at)} · {c.note}</small>
+      <p>{c.state==="PENDING"?"Menunggu pemeriksaan":(c.state==="APPROVED"?"Disetujui":"Ditolak")+" · "+c.reviewer}</p>{staff && c.state==="PENDING" && <div className="acc-tools">{[true,false].map(approve=><button key={String(approve)} disabled={busy} className="button secondary" onClick={()=>save({action:"review",countId:c.id,approve},approve?"Saldo opname disahkan.":"Hitungan ditolak.")}>{approve?"Setujui saldo":"Tolak hitungan"}</button>)}</div>}</article>)}</section></>}
+    </div>}</div>;
+}

@@ -92,7 +92,7 @@ export async function getProcurement(filter: ReturnType<typeof procurementFilter
     sql`with page as (
       select * from tidigo_procurement_requests where (${staff} or actor_id=${actor.id})
         and (${filter.branch}::text is null or branch=${filter.branch})
-        and (${filter.status}::text is null or status=${filter.status})
+        and (${filter.status}::text is null or status=${filter.status} or (${filter.status}::text='IN_TRANSIT' and status in ('SENT','PARTIAL')))
         and (${filter.before}::bigint is null or seq<${filter.before}::bigint)
       order by seq desc limit ${pageSize + 1}
     )

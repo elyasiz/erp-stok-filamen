@@ -1,0 +1,9 @@
+.center-sections{display:grid;gap:1rem;min-width:0}
+.center-workspace summary{font-weight:700;cursor:pointer}
+.center-workspace details[open]>summary{margin-bottom:1rem}
+.center-workspace .acc-panel>p{margin:.65rem 0;line-height:1.5}
+.center-workspace .acc-form{margin-top:.9rem}
+.center-count{padding:1rem 0;border-bottom:1px solid var(--line)}
+.center-count:last-child{border-bottom:0}
+.center-count p,.center-count .acc-tools{margin:.4rem 0}
+.center-workspace .acc-table input[type=number]{width:6rem;padding:.35rem;border:1px solid var(--line);border-radius:.35rem}

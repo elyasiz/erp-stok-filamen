@@ -24,7 +24,7 @@ export function parseProcurement(raw: Record<string, unknown>, actor: Actor): Pr
 
 export function procurementFilter(query: URLSearchParams) {
   const rawStatus = query.get("status");
-  if (rawStatus && !Object.hasOwn(statusLabels, rawStatus)) throw new AccessoryError(400, "Filter status tidak valid.");
+  if (rawStatus && rawStatus !== "IN_TRANSIT" && !Object.hasOwn(statusLabels, rawStatus)) throw new AccessoryError(400, "Filter status tidak valid.");
   const before = query.get("before");
   if (before && !/^[1-9]\d{0,17}$/.test(before)) throw new AccessoryError(400, "Halaman tidak valid.");
   return { branch: query.get("branch") ? branchName(query.get("branch")) : null, status: (rawStatus || null) as ProcurementStatus | null, before: before || null };
