@@ -67,6 +67,14 @@ test("center stock reconciles a historical delivery once and protects counts dur
   assert.equal((await centerDirectory(coach)).branches[0].name,branch);
   await assert.rejects(centerDetail(branch,other),/CENTER_ACCESS/);
   const doc={day:"2026-12-09",deliveryDay:"2026-12-08",accessories:[{label:"Part A",physical:12,delivery:8}],spools:[{brand:"Test",color:"Black",grams:250}]};
+  const manual = {id:id(), day:"2020-01-01", spools:doc.spools};
+  await write("filamentOpening",manual);
+  await write("filamentOpening",manual);
+  assert.equal((await centerDirectory(admin)).branches.find(b=>b.name===branch).grams,250);
+  assert.deepEqual((await centerDetail(branch,admin)).snapshot.accessories,[]);
+  await assert.rejects(write("snapshot",doc),/CENTER_SNAPSHOT_EXISTS/);
+  doc.day = manual.day;
+  doc.deliveryDay = manual.day;
   await write("snapshot",doc);
   let state=await centerDetail(branch,coach);
   assert.equal(state.stock.length,0);
@@ -96,6 +104,7 @@ test("center stock reconciles a historical delivery once and protects counts dur
   assert.equal(state.stock.find(s=>s.kind==="filament").quantity,250);
   assert.equal(state.history.find(s=>s.reason==="CENTER_STOCKTAKE").delta,-750);
   assert.equal(state.linkedRows[0],1);
+  assert.equal((await centerDirectory(admin)).branches.find(b=>b.name===branch).grams,250);
   assert.equal(state.counts.filter(c=>c.state==="APPROVED").length,2);
 });
 

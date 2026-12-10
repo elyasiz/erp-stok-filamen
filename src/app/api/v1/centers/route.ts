@@ -5,6 +5,7 @@ import { centerCommand } from "@/lib/center-input";
 import { centerDirectory, centerDetail, saveCenter } from "@/lib/center-db";
 export const dynamic="force-dynamic";
 const conflicts:Record<string,string> = {
+  CENTER_SNAPSHOT_EXISTS:"Opname awal sudah tercatat. Untuk melengkapi data, tanggal dan seluruh baris filamen harus sesuai dengan opname manual.",
   PRODUCT_SHORT:"Jumlah produk keluar melebihi saldo center.",
   PRODUCT_UNKNOWN:"Produk belum terdaftar di center ini.",
   PRODUCT_ALREADY_OPEN:"Produk sudah terdaftar. Gunakan Produk masuk untuk menambah stok.",

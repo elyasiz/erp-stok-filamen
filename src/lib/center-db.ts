@@ -10,7 +10,10 @@ export async function centerDirectory(actor: Actor): Promise<Directory> {
   await ensureCenterSchema();
   const sql=accountSql(), staff=isStaff(actor);
   const [branches, coaches]=await sql.transaction([
-    sql`select b.name, coalesce((select sum(i.remaining_grams) from center_spools s join inventory_items i on i.id=s.item_id where s.branch=b.name),0)::float8 grams,
+    sql`select b.name, (coalesce((select sum(i.remaining_grams) from center_spools s join inventory_items i on i.id=s.item_id where s.branch=b.name),0)
+      + coalesce((select sum((r.spool->>'grams')::numeric) from center_openings o
+          cross join lateral jsonb_array_elements(o.data->'spools') with ordinality r(spool, pos)
+          where o.branch=b.name and not exists(select 1 from center_spools s where s.branch=b.name and s.source_row=r.pos)),0))::float8 grams,
       coalesce((select sum(quantity) from accessory_balances where branch=b.name),0)::float8 units,
       (select coalesce(sum(quantity),0)::float8 from center_products where branch=b.name) as "productUnits",
       (select count(*)::int from center_products where branch=b.name) as "productItems",
@@ -71,7 +74,22 @@ export async function saveCenter(cmd:ReturnType<typeof centerCommand>,actor:Acto
     sql`select tidigo_accessory_post(${id},${branch},${cmd.label},${cmd.reason},${cmd.quantity},${cmd.note},null,null)`);
   if(cmd.action==="assign") q.push(sql`select tidigo_center_assert(exists(select 1 from app_users where id=${cmd.userId} and role='COACH' and status='ACTIVE'),'CENTER_COACH')`,
     sql`insert into center_coaches(user_id,branch) values(${cmd.userId},${branch}) on conflict(user_id) do update set branch=excluded.branch`);
-  if(cmd.action==="snapshot") q.push(sql`insert into center_openings(branch,command_id,data,applied) values(${branch},${id},${JSON.stringify(cmd.data)}::jsonb,false)`);
+  if (cmd.action === "filamentOpening") {
+    q.push(sql`insert into center_openings(branch,command_id,data,applied)
+      values(${branch},${id},${JSON.stringify(cmd.data)}::jsonb,false)`);
+  }
+  if (cmd.action === "snapshot") {
+    // A matching workbook may complete a manual filament count later. Preserve source-row links.
+    q.push(sql`with saved as (
+      insert into center_openings(branch,command_id,data,applied)
+      values(${branch},${id},${JSON.stringify(cmd.data)}::jsonb,false)
+      on conflict (branch) do update set data=excluded.data, command_id=excluded.command_id
+      where not center_openings.applied and center_openings.data->'accessories'='[]'::jsonb
+        and center_openings.data->>'day'=excluded.data->>'day'
+        and center_openings.data->'spools'=excluded.data->'spools'
+      returning branch)
+      select tidigo_center_assert(exists(select 1 from saved),'CENTER_SNAPSHOT_EXISTS')`);
+  }
   if(cmd.action==="opening") {
     q.push(sql`select tidigo_center_assert(exists(select 1 from center_openings where branch=${branch} and not applied and
       (select array_agg(x->>'label' order by x->>'label') from jsonb_array_elements(data->'accessories') x)=

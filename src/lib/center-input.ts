@@ -1,6 +1,6 @@
 import { AccessoryError, amount, branchName, field, identifier, itemLabel, readPeriod } from "./accessory-input";
 import { isStaff, type Actor } from "./account-types";
-import { outgoing, type Reason } from "./accessory-data";
+import { jakartaDay, outgoing, type Reason } from "./accessory-data";
 import type { Snapshot } from "./center-data";
 function invalid(message: string): never { throw new AccessoryError(400, message); }
 function rows(value: unknown) {
@@ -11,11 +11,18 @@ function weight(value: unknown) {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 100000 || Math.abs(value*100-Math.round(value*100)) > 0.000001) invalid("Berat harus 0–100.000 gram, maksimal dua angka desimal.");
   return value;
 }
+function spoolRows(value: unknown): Snapshot["spools"] {
+  return rows(value).map(row => ({
+    brand: field(row.brand, "merek", 100),
+    color: field(row.color, "warna", 60),
+    grams: weight(row.grams),
+  }));
+}
 function snapshot(raw: Record<string, unknown>): Snapshot {
   const { from: deliveryDay, to: day } = readPeriod(String(raw.deliveryDay), String(raw.day));
   const accessories = rows(raw.accessories).map(r => ({label:itemLabel(r.label), physical:amount(r.physical,0), delivery:amount(r.delivery,0)}));
   if (new Set(accessories.map(r=>r.label.toLowerCase())).size !== accessories.length) invalid("Periksa nama perlengkapan yang berulang.");
-  const spools = rows(raw.spools).map(r => ({brand:field(r.brand,"merek",100),color:field(r.color,"warna",60),grams:weight(r.grams)}));
+  const spools = spoolRows(raw.spools);
   return {day,deliveryDay,accessories,spools};
 }
 export function centerCommand(raw: Record<string, unknown>, actor: Actor) {
@@ -42,6 +49,14 @@ export function centerCommand(raw: Record<string, unknown>, actor: Actor) {
     case "create": return {...base,action:"create" as const};
     case "assign": return {...base,action:"assign" as const,userId:identifier(raw.userId)};
     case "snapshot": return {...base,action:"snapshot" as const,data:snapshot(raw)};
+    case "filamentOpening": {
+      const day = String(raw.day);
+      readPeriod(day, day);
+      if (day > jakartaDay()) invalid("Tanggal opname tidak boleh di masa depan.");
+      return {...base, action: "filamentOpening" as const, data: {
+        day, deliveryDay: "", spools: spoolRows(raw.spools), accessories: [],
+      }};
+    }
     case "opening": return {...base,action:"opening" as const,items:rows(raw.items).map(r=>({label:itemLabel(r.label),quantity:amount(r.quantity,0)}))};
     case "link": return {...base,action:"link" as const,code:field(raw.code,"barcode",40).toUpperCase(),row:raw.row==null?null:amount(raw.row,1,"baris",100)};
     case "review":
