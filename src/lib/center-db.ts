@@ -12,6 +12,9 @@ export async function centerDirectory(actor: Actor): Promise<Directory> {
   const [branches, coaches]=await sql.transaction([
     sql`select b.name, coalesce((select sum(i.remaining_grams) from center_spools s join inventory_items i on i.id=s.item_id where s.branch=b.name),0)::float8 grams,
       coalesce((select sum(quantity) from accessory_balances where branch=b.name),0)::float8 units,
+      exists(select 1 from accessory_commands where branch=b.name and payload->>'kind'='setup') ready,
+      coalesce((select jsonb_array_length(data->'spools') from center_openings where branch=b.name),0) -
+        (select count(*)::int from center_spools where branch=b.name and source_row is not null) unlinked,
       (select count(*)::int from tidigo_procurement_requests where branch=b.name and status in ('SENT','PARTIAL')) shipping
       from accessory_branches b where ${staff} or exists(select 1 from center_coaches c where c.branch=b.name and c.user_id=${actor.id}) order by b.name`,
     sql`select u.id,u.name,c.branch from app_users u left join center_coaches c on c.user_id=u.id where ${staff} and u.role='COACH' and u.status='ACTIVE' order by u.name`
