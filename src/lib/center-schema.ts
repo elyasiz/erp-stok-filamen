@@ -1,6 +1,6 @@
 import "server-only";
 import { accountSql } from "./audit-db";
-import { ensureAccessorySchema } from "./accessory-db";
+import { ensureProductSchema } from "./center-products";
 import { ensureUsageSchema } from "./usage-db";
 import { ensureAccountSchema } from "./account-db";
 
@@ -9,7 +9,7 @@ export function ensureCenterSchema() {
   if (!ready) ready = (async () => {
     await ensureAccountSchema();
     await ensureUsageSchema();
-    await ensureAccessorySchema();
+    await ensureProductSchema();
     const sql = accountSql();
     await sql.transaction([
       sql`select pg_advisory_xact_lock(13826410)`,
@@ -43,7 +43,10 @@ export function ensureCenterSchema() {
             insert into accessory_commands(id,branch,actor_id,actor_name,payload) values(p_review,p_branch,a.actor_id,a.actor_name,jsonb_build_object('kind','center-opname'));
             perform tidigo_accessory_post(p_review,p_branch,c.label,'COUNT',c.physical::integer,
               (select data->>'note' from center_commands where id=p_count),c.book::integer,null);
-          elsif p_approve then
+          elsif p_approve and c.kind='product' then
+            perform tidigo_post_product(p_review,p_branch,c.label,'PRODUCT_COUNT',c.physical::bigint,
+              a.actor_name,(select data->>'note' from center_commands where id=p_count),c.book::bigint);
+          elsif p_approve and c.kind='filament' then
             select i.* into inv from inventory_items i join center_spools s on s.item_id=i.id
               where s.branch=p_branch and i.id=c.item_key::uuid for update of i;
             perform tidigo_center_assert(inv.remaining_grams=c.book and inv.status not in ('IN_USE','NEEDS_WEIGHING'),'CENTER_STALE');

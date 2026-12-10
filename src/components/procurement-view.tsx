@@ -36,11 +36,11 @@ function RequestForm({ centers, center, fixed, busy, onClose, save }: { fixed?: 
           {Object.entries(categoryLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
       </div>
       <label>Nama barang dan varian<input name="label" required maxLength={90} list={category === "ACCESSORY" ? "proc-accessories" : undefined}
-        placeholder={category === "ACCESSORY" ? "Misalnya ring besi biru atau NFC" : category === "FILAMENT" ? "Misalnya PLA Basic biru 1 kg" : "Misalnya kotak penyimpanan ukuran M"} /></label>
+        placeholder={category === "ACCESSORY" ? "Misalnya ring besi biru atau NFC" : category === "FILAMENT" ? "Misalnya PLA Basic biru 1 kg" : category === "PRODUCT" ? "Nama produk TIDIGO dan variannya" : "Misalnya kotak penyimpanan ukuran M"} /></label>
       <datalist id="proc-accessories">{initialCatalog.map(item => <option key={item} value={item} />)}</datalist>
       <div className="acc-columns">
         <label>Jumlah yang diminta<input name="quantity" required type="number" min="1" max="1000000" step="1" placeholder="0" /></label>
-        <label>Satuan{category === "ACCESSORY" ? <input name="unit" value="unit" readOnly /> :
+        <label>Satuan{category === "ACCESSORY" || category === "PRODUCT" ? <input name="unit" value="unit" readOnly /> :
           <input key={category} name="unit" required maxLength={20} defaultValue={category === "FILAMENT" ? "spool" : "buah"} list="proc-units" />}</label>
         <datalist id="proc-units">{["buah", "pak", "kotak", "set", "spool", "refill", "rol"].map(unit => <option key={unit} value={unit} />)}</datalist>
       </div>
@@ -79,7 +79,7 @@ function RequestDetail({ row, manager, busy, save, onOpenReceipts }: { row: Proc
     {action ? <form onSubmit={submit}><fieldset disabled={busy} className="acc-form proc-action">
       <h3>{buttons[action]} · {row.number}</h3>
       {action === "receive" && <label>Jumlah yang tiba ({row.unit})<input autoFocus required name="quantity" type="number" min="1" max={remaining} step="1" defaultValue={remaining} />
-        <small>Sisa pengajuan {number.format(remaining)} {row.unit}.{row.category === "ACCESSORY" ? " Jumlah yang dicatat akan menambah stok aksesori center." : ""}</small></label>}
+        <small>Sisa pengajuan {number.format(remaining)} {row.unit}.{row.category === "ACCESSORY" ? " Jumlah yang dicatat akan menambah stok aksesori center." : row.category === "PRODUCT" ? " Penerimaan ini akan menambah Stok Produk TIDIGO di center." : ""}</small></label>}
       <label>{action === "reject" ? "Alasan penolakan" : action === "ship" ? "Referensi atau catatan pengiriman (opsional)" : "Catatan (opsional)"}
         <textarea autoFocus={action !== "receive"} name="note" required={action === "reject"} minLength={action === "reject" ? 3 : undefined} maxLength={500} rows={2} /></label>
       <div className="proc-buttons"><button type="submit" className="button primary">{busy ? "Menyimpan…" : confirmations[action]}</button>

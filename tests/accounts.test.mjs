@@ -99,6 +99,38 @@ test("center stock reconciles a historical delivery once and protects counts dur
   assert.equal(state.counts.filter(c=>c.state==="APPROVED").length,2);
 });
 
+test("center products keep separate balances, reviewed counts and idempotent procurement receipts", async () => {
+  const admin=(await owner()).user, coach=await addUser(admin);
+  const {saveCenter,centerDetail,centerDirectory}=load("center-db"), {centerCommand}=load("center-input");
+  const branch="PRODUCT CENTER A", other="PRODUCT CENTER B", label="Training Kit", uuid=()=>nodeCrypto.randomUUID();
+  const post=(action, fields={}, actor=admin) => saveCenter(centerCommand({id:uuid(),branch,action,...fields},actor),actor);
+  const move=(reason,quantity,fields={},actor=admin)=>post("product",{label,reason,quantity,note:"Kegiatan center",...fields},actor);
+  await post("create"); await post("create",{branch:other}); await post("assign",{userId:coach.id});
+  const first=uuid();
+  await move("PRODUCT_OPEN",7,{id:first}); await move("PRODUCT_OPEN",7,{id:first});
+  await assert.rejects(move("PRODUCT_OPEN",3),/PRODUCT_ALREADY_OPEN/);
+  await assert.rejects(move("PRODUCT_OUT",8),/PRODUCT_SHORT/);
+  await assert.rejects(move("PRODUCT_OUT",1,{branch:other},coach),/CENTER_ACCESS/);
+  assert.throws(()=>move("PRODUCT_IN",3,{},coach),/Admin Stok/);
+  const count=uuid();
+  await post("count",{id:count,kind:"product",key:label,book:7,physical:4,note:"Hitung fisik"},coach);
+  await move("PRODUCT_OUT",2,{},coach);
+  await assert.rejects(post("review",{countId:count,approve:true}),/CENTER_STALE/);
+  const counted=uuid();
+  await post("count",{id:counted,kind:"product",key:label,book:5,physical:4,note:"Hitung ulang"},coach);
+  await post("review",{countId:counted,approve:true});
+  const requestId=uuid(), {saveProcurement}=load("procurement-db"), {parseProcurement}=load("procurement-input");
+  const proc=(action,fields={})=>saveProcurement(parseProcurement({id:uuid(),requestId,action,note:"Kirim ke center",...fields},admin),admin);
+  await proc("submit",{id:requestId,branch,label,category:"PRODUCT",quantity:4,neededOn:load("procurement-data").earliestProcurementDate()});
+  await proc("approve"); await proc("ship");
+  const receipt=uuid(); await proc("receive",{id:receipt,quantity:1}); await proc("receive",{id:receipt,quantity:1}); await proc("receive",{quantity:3});
+  const state=await centerDetail(branch,coach);
+  assert.equal(state.stock.length,1); assert.equal(state.stock[0].kind,"product"); assert.equal(state.stock[0].quantity,8);
+  assert.equal(state.history.length,5);
+  assert.equal((await centerDirectory(coach)).branches[0].productUnits,8);
+  assert.equal((await centerDetail(other,admin)).stock.length,0);
+});
+
 test("branch opening imports a workshop report once; only a confirmed movement explains a decrease", async () => {
   const admin = await owner();
   jar.set(auth.sessionCookie, admin.token);

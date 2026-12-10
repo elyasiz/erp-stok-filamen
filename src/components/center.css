@@ -1,4 +1,6 @@
 .center-sections{display:grid;gap:1rem;min-width:0}
+.center-sections .acc-tabs{flex-wrap:wrap}
+.center-sections .acc-metrics{grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr))}
 .center-workspace summary{font-weight:700;cursor:pointer}
 .center-workspace details[open]>summary{margin-bottom:1rem}
 .center-workspace .acc-panel>p{margin:.65rem 0;line-height:1.5}

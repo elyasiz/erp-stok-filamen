@@ -20,12 +20,19 @@ function snapshot(raw: Record<string, unknown>): Snapshot {
 }
 export function centerCommand(raw: Record<string, unknown>, actor: Actor) {
   const base = {id:identifier(raw.id),branch:branchName(raw.branch)};
+  if (raw.action === "product") {
+    const reason = raw.reason;
+    if (reason !== "PRODUCT_OPEN" && reason !== "PRODUCT_IN" && reason !== "PRODUCT_OUT") invalid("Pilih transaksi produk.");
+    if (reason !== "PRODUCT_OUT" && !isStaff(actor)) throw new AccessoryError(403,"Penerimaan dan saldo awal produk memerlukan Admin Stok.");
+    return {...base, action:"product" as const, reason, label:itemLabel(raw.label),
+      quantity:amount(raw.quantity,reason === "PRODUCT_OPEN" ? 0 : 1), note:field(raw.note,"keterangan",300,3)};
+  }
   if (raw.action === "use") {
     if (!outgoing.includes(raw.reason as Reason)) invalid("Pilih jenis pemakaian.");
     return {...base,action:"use" as const,label:itemLabel(raw.label),reason:raw.reason as Reason,quantity:amount(raw.quantity,1),note:field(raw.note,"kegiatan",300,3)};
   }
   if (raw.action === "count") {
-    if(raw.kind !== "accessory" && raw.kind !== "filament") invalid("Pilih kategori stok.");
+    if(raw.kind !== "accessory" && raw.kind !== "filament" && raw.kind !== "product") invalid("Pilih kategori stok.");
     const kind = raw.kind;
     const quantity = kind === "filament" ? weight : (v:unknown)=>amount(v,0);
     return {...base,action:"count" as const,kind,key:kind==="filament"?identifier(raw.key):itemLabel(raw.key).toLowerCase(),book:quantity(raw.book),physical:quantity(raw.physical),note:field(raw.note,"catatan hitung fisik",300,3)};

@@ -12,6 +12,7 @@ export function earliestProcurementDate(now = new Date()) {
 export const categoryLabels = {
   ACCESSORY: "Aksesori workshop",
   FILAMENT: "Filamen",
+  PRODUCT: "Produk TIDIGO",
   GENERAL: "Barang umum",
 } as const;
 

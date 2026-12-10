@@ -12,6 +12,8 @@ export async function centerDirectory(actor: Actor): Promise<Directory> {
   const [branches, coaches]=await sql.transaction([
     sql`select b.name, coalesce((select sum(i.remaining_grams) from center_spools s join inventory_items i on i.id=s.item_id where s.branch=b.name),0)::float8 grams,
       coalesce((select sum(quantity) from accessory_balances where branch=b.name),0)::float8 units,
+      (select coalesce(sum(quantity),0)::float8 from center_products where branch=b.name) as "productUnits",
+      (select count(*)::int from center_products where branch=b.name) as "productItems",
       exists(select 1 from accessory_commands where branch=b.name and payload->>'kind'='setup') ready,
       coalesce((select jsonb_array_length(data->'spools') from center_openings where branch=b.name),0) -
         (select count(*)::int from center_spools where branch=b.name and source_row is not null) unlinked,
@@ -28,6 +30,7 @@ export async function centerDetail(branch:string,actor:Actor):Promise<CenterDeta
     sql`select tidigo_center_assert(exists(select 1 from accessory_branches b where b.name=${branch} and
       (${isStaff(actor)} or exists(select 1 from center_coaches c where c.branch=b.name and c.user_id=${actor.id}))),'CENTER_ACCESS')`,
     sql`select 'accessory' kind,item_key key,label,'' code,'' color,quantity::float8 quantity,'' status from accessory_balances where branch=${branch}
+      union all select 'product',item_key,label,'','',quantity::float8,'' from center_products where branch=${branch}
       union all select 'filament',i.id::text,i.product,i.code,i.color,i.remaining_grams::float8,i.status from inventory_items i join center_spools s on s.item_id=i.id where s.branch=${branch} order by kind,label,code`,
     sql`select c.id,c.label,case when c.kind='filament' then 'g' else 'unit' end unit,c.book::float8,c.physical::float8,
       m.data->>'note' note,m.actor_name actor,m.at,c.state,r.actor_name reviewer from center_counts c join center_commands m on m.id=c.id
@@ -36,6 +39,8 @@ export async function centerDetail(branch:string,actor:Actor):Promise<CenterDeta
       select m.at,b.label,l.reason,l.delta::float8 delta,l.balance_after::float8 balance,'unit' unit,m.actor_name actor,l.note
       from accessory_ledger l join accessory_commands m on m.id=l.command_id join accessory_balances b on b.branch=l.branch and b.item_key=l.item_key
       where l.branch=${branch}
+      union all select m.at,p.label,m.reason,m.delta::float8,m.balance::float8,'unit',m.actor_name,m.note
+        from center_product_moves m join center_products p using(branch,item_key) where m.branch=${branch}
       union all select h.at,h.label,coalesce(a.action,'GRAM'),h.delta::float8,h.balance::float8,'g',coalesce(a.actor_name,'Sistem ERP'),coalesce(nullif(a.reason,''),a.activity,'')
       from center_gram_history h left join lateral (select e.action,e.reason,e.actor_name,s.activity_name activity from audit_events e
         left join usage_sessions s on e.entity_type='usage' and s.id::text=e.entity_id
@@ -82,12 +87,16 @@ export async function saveCenter(cmd:ReturnType<typeof centerCommand>,actor:Acto
     if(cmd.kind==="accessory") q.push(sql`insert into center_counts(id,kind,item_key,label,book,physical)
       select ${id},'accessory',item_key,label,quantity,${cmd.physical} from accessory_balances
       where branch=${branch} and item_key=${cmd.key} and quantity=${cmd.book} for share`);
+    else if(cmd.kind==="product") q.push(sql`insert into center_counts(id,kind,item_key,label,book,physical)
+      select ${id},'product',item_key,label,quantity,${cmd.physical} from center_products
+      where branch=${branch} and item_key=${cmd.key} and quantity=${cmd.book} for share`);
     else q.push(sql`insert into center_counts(id,kind,item_key,label,book,physical)
       select ${id},'filament',i.id::text,concat(i.code,' · ',i.color),i.remaining_grams,${cmd.physical} from center_spools s join inventory_items i on i.id=s.item_id
       where s.branch=${branch} and i.id=${cmd.key} and i.remaining_grams=${cmd.book} and i.status not in ('IN_USE','NEEDS_WEIGHING') for share of i`);
     q.push(sql`select tidigo_center_assert(exists(select 1 from center_counts where id=${id}),'CENTER_STALE')`);
   }
   if(cmd.action==="review") q.push(sql`select tidigo_review_count(${id},${cmd.countId},${branch},${cmd.approve})`);
+  if(cmd.action==="product") q.push(sql`select tidigo_post_product(${id},${branch},${cmd.label},${cmd.reason},${cmd.quantity},${actor.name},${cmd.note})`);
   try {await sql.transaction(q);}
   catch(err) {
     if((err as {code?:string}).code==="23505") {

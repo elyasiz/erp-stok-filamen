@@ -5,6 +5,9 @@ import { centerCommand } from "@/lib/center-input";
 import { centerDirectory, centerDetail, saveCenter } from "@/lib/center-db";
 export const dynamic="force-dynamic";
 const conflicts:Record<string,string> = {
+  PRODUCT_SHORT:"Jumlah produk keluar melebihi saldo center.",
+  PRODUCT_UNKNOWN:"Produk belum terdaftar di center ini.",
+  PRODUCT_ALREADY_OPEN:"Produk sudah terdaftar. Gunakan Produk masuk untuk menambah stok.",
   ACCESSORY_SHORT_STOCK:"Stok tidak cukup untuk jumlah yang dimasukkan.", ACCESSORY_UNKNOWN_ITEM:"Perlengkapan belum terdaftar.",
   CENTER_REVIEWED:"Hasil opname sudah diperiksa. Muat ulang daftar.",
   CENTER_STALE:"Saldo berubah atau spool sedang dipakai. Muat ulang sebelum menghitung kembali.",

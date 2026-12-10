@@ -14,7 +14,7 @@ export function parseProcurement(raw: Record<string, unknown>, actor: Actor): Pr
     const category = raw.category as Category;
     const neededOn = readNeededOn(raw.neededOn);
     return { id, action, branch: branchName(raw.branch), label: itemLabel(raw.label), category, quantity: amount(raw.quantity, 1),
-      unit: category === "ACCESSORY" ? "unit" : field(raw.unit, "satuan", 20), neededOn, note: field(raw.note, "alasan kebutuhan", 500, 3) };
+      unit: category === "ACCESSORY" || category === "PRODUCT" ? "unit" : field(raw.unit, "satuan", 20), neededOn, note: field(raw.note, "alasan kebutuhan", 500, 3) };
   }
   if (action !== "approve" && action !== "reject" && action !== "ship" && action !== "receive") throw new AccessoryError(400, "Tindakan pengadaan tidak dikenal.");
   if (action !== "receive" && !isStaff(actor)) throw new AccessoryError(403, "Pengajuan diproses oleh Admin Stok atau Owner.");

@@ -1,5 +1,6 @@
 import "server-only";
-import { accessoryCommandIsReplay, ensureAccessorySchema } from "./accessory-db";
+import { accessoryCommandIsReplay } from "./accessory-db";
+import { ensureProductSchema } from "./center-products";
 import { AccessoryError } from "./accessory-input";
 import { isStaff, type Actor } from "./account-types";
 import { accountSql } from "./audit-db";
@@ -8,7 +9,7 @@ import type { ProcurementCommand, procurementFilter } from "./procurement-input"
 
 let schema: Promise<void> | null = null;
 async function ensureProcurementSchema() {
-  await ensureAccessorySchema();
+  await ensureProductSchema();
   if (!schema) {
     const sql = accountSql();
     schema = sql.transaction([
@@ -28,6 +29,11 @@ async function ensureProcurementSchema() {
               receipt_note := concat('Penerimaan PG-',req.seq,case when p_note<>'' then ' · '||p_note else '' end);
               perform tidigo_accessory_post(p_command,req.branch,req.label,'IN',p_quantity,receipt_note,null,p_request);
             else
+              if req.category='PRODUCT' then
+                perform tidigo_post_product(p_command,req.branch,req.label,'PRODUCT_IN',p_quantity,
+                  (select actor_name from accessory_commands where id=p_command),
+                  concat('Penerimaan PG-',req.seq,case when p_note<>'' then ' · '||p_note else '' end));
+              end if;
               update accessory_needs set received=received+p_quantity where id=p_request;
             end if;
           elsif not p_staff then raise exception 'PROCUREMENT_STAFF';
