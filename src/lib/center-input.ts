@@ -47,6 +47,12 @@ export function centerCommand(raw: Record<string, unknown>, actor: Actor) {
   if(!isStaff(actor)) throw new AccessoryError(403,"Hubungi Admin Stok untuk tindakan ini.");
   switch(raw.action) {
     case "create": return {...base,action:"create" as const};
+    case "rename": return {...base, action:"rename" as const, label:field(raw.label,"nama center",60)};
+    case "archive": {
+      const destination = raw.destination ? branchName(raw.destination) : null;
+      if (destination === base.branch) invalid("Pilih center tujuan lain.");
+      return {...base, action:"archive" as const, destination};
+    }
     case "assign": return {...base,action:"assign" as const,userId:identifier(raw.userId)};
     case "snapshot": return {...base,action:"snapshot" as const,data:snapshot(raw)};
     case "filamentOpening": {

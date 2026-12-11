@@ -12,6 +12,8 @@ export function ensureAccessorySchema() {
     schema = sql.transaction([
       sql`select pg_advisory_xact_lock(13826395)`,
       sql`create table if not exists accessory_branches (name text primary key)`,
+      sql`alter table accessory_branches add column if not exists archived boolean not null default false,
+        add column if not exists display_name text`,
       sql`create table if not exists accessory_commands (
         id uuid primary key, seq bigserial unique, branch text not null references accessory_branches,
         actor_id uuid not null, actor_name text not null, payload jsonb not null,
@@ -20,6 +22,15 @@ export function ensureAccessorySchema() {
         constraint accessory_report_chain check ((payload->>'kind' = 'report') = (previous_report is not null))
       )`,
       sql`create unique index if not exists accessory_one_opening on accessory_commands(branch) where payload->>'kind'='setup'`,
+      sql`create or replace function tidigo_active_branch() returns trigger language plpgsql as $$
+        declare inactive boolean;
+        begin
+          select archived into inactive from accessory_branches where name=new.branch for share;
+          if inactive then raise exception 'CENTER_ARCHIVED'; end if;
+          return new;
+        end $$`,
+      sql`create or replace trigger active_branch_command before insert on accessory_commands
+        for each row execute function tidigo_active_branch()`,
       sql`create index if not exists accessory_commands_date on accessory_commands(branch, at)`,
       sql`create table if not exists accessory_balances (
         branch text references accessory_branches, item_key text not null, label text not null,
@@ -144,7 +155,7 @@ export async function getAccessoryState(branch: string, period: { from: string; 
   const staff = isStaff(actor);
   const [branches, stock, ledger, needs, reports] = await sql.transaction([
     sql`select name, exists(select 1 from accessory_commands c where c.branch=b.name and c.payload->>'kind'='setup') as ready
-      from accessory_branches b order by name`,
+      from accessory_branches b where not b.archived order by name`,
     sql`select label,quantity from accessory_balances where branch=${branch} order by label`,
     sql`select l.id::text,l.reason,l.delta,l.balance_after as after,l.note,b.label,c.at,c.actor_name as actor
       from accessory_ledger l join accessory_commands c on c.id=l.command_id

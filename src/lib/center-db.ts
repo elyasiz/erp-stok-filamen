@@ -10,7 +10,7 @@ export async function centerDirectory(actor: Actor): Promise<Directory> {
   await ensureCenterSchema();
   const sql=accountSql(), staff=isStaff(actor);
   const [branches, coaches]=await sql.transaction([
-    sql`select b.name, (coalesce((select sum(i.remaining_grams) from center_spools s join inventory_items i on i.id=s.item_id where s.branch=b.name),0)
+    sql`select b.name, b.display_name as "displayName", (coalesce((select sum(i.remaining_grams) from center_spools s join inventory_items i on i.id=s.item_id where s.branch=b.name),0)
       + coalesce((select sum((r.spool->>'grams')::numeric) from center_openings o
           cross join lateral jsonb_array_elements(o.data->'spools') with ordinality r(spool, pos)
           where o.branch=b.name and not exists(select 1 from center_spools s where s.branch=b.name and s.source_row=r.pos)),0))::float8 grams,
@@ -21,7 +21,7 @@ export async function centerDirectory(actor: Actor): Promise<Directory> {
       coalesce((select jsonb_array_length(data->'spools') from center_openings where branch=b.name),0) -
         (select count(*)::int from center_spools where branch=b.name and source_row is not null) unlinked,
       (select count(*)::int from tidigo_procurement_requests where branch=b.name and status in ('SENT','PARTIAL')) shipping
-      from accessory_branches b where ${staff} or exists(select 1 from center_coaches c where c.branch=b.name and c.user_id=${actor.id}) order by b.name`,
+      from accessory_branches b where not b.archived and (${staff} or exists(select 1 from center_coaches c where c.branch=b.name and c.user_id=${actor.id})) order by b.name`,
     sql`select u.id,u.name,c.branch from app_users u left join center_coaches c on c.user_id=u.id where ${staff} and u.role='COACH' and u.status='ACTIVE' order by u.name`
   ]);
   return {branches:branches as Directory["branches"],coaches:coaches as Directory["coaches"]};
@@ -30,7 +30,7 @@ export async function centerDetail(branch:string,actor:Actor):Promise<CenterDeta
   await ensureCenterSchema();
   const sql=accountSql();
   const [,stock,counts,history,info,linked]=await sql.transaction([
-    sql`select tidigo_center_assert(exists(select 1 from accessory_branches b where b.name=${branch} and
+    sql`select tidigo_center_assert(exists(select 1 from accessory_branches b where b.name=${branch} and not b.archived and
       (${isStaff(actor)} or exists(select 1 from center_coaches c where c.branch=b.name and c.user_id=${actor.id}))),'CENTER_ACCESS')`,
     sql`select 'accessory' kind,item_key key,label,'' code,'' color,quantity::float8 quantity,'' status from accessory_balances where branch=${branch}
       union all select 'product',item_key,label,'','',quantity::float8,'' from center_products where branch=${branch}
@@ -67,9 +67,36 @@ export async function saveCenter(cmd:ReturnType<typeof centerCommand>,actor:Acto
   const {id,branch}=cmd, sql=accountSql(), data=JSON.stringify(cmd);
   const q=[sql`select pg_advisory_xact_lock(hashtext(${branch}))`];
   if(cmd.action==="create") q.push(sql`insert into accessory_branches(name) values(${branch}) on conflict do nothing`);
-  q.push(sql`select tidigo_center_assert(exists(select 1 from accessory_branches where name=${branch}) and
+  if (cmd.action === "archive" || cmd.action === "rename") {
+    const replay = await sql`select 1 from center_commands where id=${id} and actor_id=${actor.id} and data=${data}::jsonb`;
+    if (replay.length) return;
+    q.push(sql`select name from accessory_branches where name=${branch}
+      or name=${cmd.action === "archive" ? cmd.destination : null} order by name for update`);
+  }
+  q.push(sql`select tidigo_center_assert(exists(select 1 from accessory_branches where name=${branch} and not archived) and
     (${isStaff(actor)} or exists(select 1 from center_coaches where branch=${branch} and user_id=${actor.id} for share)),'CENTER_ACCESS')`,
     sql`insert into center_commands(id,branch,actor_id,actor_name,data) values(${id},${branch},${actor.id},${actor.name},${data}::jsonb)`);
+  if (cmd.action === "rename") {
+    q.push(sql`select tidigo_center_assert(not exists(select 1 from accessory_branches where name<>${branch}
+      and not archived and (upper(name)=upper(${cmd.label}) or upper(display_name)=upper(${cmd.label}))),'CENTER_NAME')`,
+      sql`update accessory_branches set display_name=${cmd.label} where name=${branch}`);
+  }
+  if (cmd.action === "archive") {
+    q.push(sql`select tidigo_center_assert(not exists(select 1 from center_openings where branch=${branch})
+      and not exists(select 1 from center_spools where branch=${branch})
+      and not exists(select 1 from accessory_balances where branch=${branch} and quantity<>0)
+      and not exists(select 1 from center_products where branch=${branch} and quantity<>0)
+      and not exists(select 1 from center_coaches where branch=${branch})
+      and not exists(select 1 from center_counts c join center_commands m on m.id=c.id where m.branch=${branch} and c.state='PENDING'),
+      'CENTER_IN_USE')`);
+    if (cmd.destination) {
+      q.push(sql`select tidigo_center_assert(exists(select 1 from accessory_branches where name=${cmd.destination} and not archived),'CENTER_TARGET')`,
+        sql`update accessory_needs set branch=${cmd.destination} where branch=${branch} and stage='SENT' and received<quantity`);
+    }
+    q.push(sql`select tidigo_center_assert(not exists(select 1 from accessory_needs where branch=${branch}
+      and stage<>'REJECTED' and received<quantity),'CENTER_PENDING')`,
+      sql`update accessory_branches set archived=true where name=${branch}`);
+  }
   if(cmd.action==="use") q.push(sql`insert into accessory_commands(id,branch,actor_id,actor_name,payload) values(${id},${branch},${actor.id},${actor.name},${data}::jsonb)`,
     sql`select tidigo_accessory_post(${id},${branch},${cmd.label},${cmd.reason},${cmd.quantity},${cmd.note},null,null)`);
   if(cmd.action==="assign") q.push(sql`select tidigo_center_assert(exists(select 1 from app_users where id=${cmd.userId} and role='COACH' and status='ACTIVE'),'CENTER_COACH')`,

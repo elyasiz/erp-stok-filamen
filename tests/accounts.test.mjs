@@ -108,6 +108,31 @@ test("center stock reconciles a historical delivery once and protects counts dur
   assert.equal(state.counts.filter(c=>c.state==="APPROVED").length,2);
 });
 
+test("center management moves open shipments on archive without posting a receipt", async () => {
+  const actor=(await owner()).user;
+  const {centerCommand}=load("center-input"), {saveCenter,centerDirectory,centerDetail}=load("center-db");
+  const {parseProcurement}=load("procurement-input"), {saveProcurement}=load("procurement-db");
+  const source="DUPLICATE CENTER", target="TARGET CENTER", uuid=()=>nodeCrypto.randomUUID();
+  const write=(branch,action,fields={})=>saveCenter(centerCommand({branch,action,id:uuid(),...fields},actor),actor);
+  await write(source,"create"); await write(target,"create");
+  await write(target,"rename",{label:"Center Utama"});
+  const requestId=uuid();
+  const order=(action,fields={})=>saveProcurement(parseProcurement({id:uuid(),requestId,action,note:"Kirim ke center",...fields},actor),actor);
+  await order("submit",{id:requestId,branch:source,label:"Produk A",category:"PRODUCT",quantity:3,neededOn:load("procurement-data").earliestProcurementDate()});
+  await order("approve"); await order("ship");
+  await assert.rejects(write(source,"archive"),/CENTER_PENDING/);
+  const id=uuid(); await write(source,"archive",{destination:target,id});
+  await write(source,"archive",{destination:target,id});
+  const directory=await centerDirectory(actor);
+  assert.equal(directory.branches.some(b=>b.name===source),false);
+  assert.equal(directory.branches.find(b=>b.name===target).displayName,"Center Utama");
+  const detail=await centerDetail(target,actor);
+  assert.equal(detail.shipping,1); assert.equal(detail.stock.length,0);
+  await order("receive",{quantity:3});
+  assert.equal((await centerDetail(target,actor)).stock[0].quantity,3);
+  await assert.rejects(write(target,"archive"),/CENTER_IN_USE/);
+});
+
 test("center products keep separate balances, reviewed counts and idempotent procurement receipts", async () => {
   const admin=(await owner()).user, coach=await addUser(admin);
   const {saveCenter,centerDetail,centerDirectory}=load("center-db"), {centerCommand}=load("center-input");

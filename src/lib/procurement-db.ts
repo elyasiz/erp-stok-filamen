@@ -94,7 +94,7 @@ export async function getProcurement(filter: ReturnType<typeof procurementFilter
   const sql = accountSql();
   const staff = isStaff(actor);
   const [centers, requests] = await sql.transaction([
-    sql`select name from accessory_branches order by name`,
+    sql`select name from accessory_branches where not archived order by name`,
     sql`with page as (
       select * from tidigo_procurement_requests where (${staff} or actor_id=${actor.id})
         and (${filter.branch}::text is null or branch=${filter.branch})
