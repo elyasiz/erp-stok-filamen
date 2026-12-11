@@ -5,6 +5,8 @@ import { centerCommand } from "@/lib/center-input";
 import { centerDirectory, centerDetail, saveCenter } from "@/lib/center-db";
 export const dynamic="force-dynamic";
 const conflicts:Record<string,string> = {
+  CENTER_ITEM_PENDING:"Selesaikan pengadaan atau pemeriksaan stok barang ini sebelum mengganti nama atau menghapusnya.",
+  CENTER_ITEM_EXISTS:"Nama barang sudah terdaftar di center ini.",
   CENTER_IN_USE:"Center masih memiliki stok, opname, atau penugasan coach.",
   CENTER_PENDING:"Masih ada pengadaan terbuka. Pilih tujuan untuk kiriman berjalan atau selesaikan pengajuan lain.",
   CENTER_TARGET:"Center tujuan tidak tersedia.",

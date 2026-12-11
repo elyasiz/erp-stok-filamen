@@ -36,6 +36,7 @@ export function ensureAccessorySchema() {
         branch text references accessory_branches, item_key text not null, label text not null,
         quantity integer not null default 0 check(quantity >= 0), primary key(branch, item_key)
       )`,
+      sql`alter table accessory_balances add column if not exists archived boolean not null default false`,
       sql`create table if not exists accessory_needs (
         id uuid primary key references accessory_commands, branch text not null references accessory_branches,
         label text not null, quantity integer not null check(quantity > 0), received integer not null default 0,
@@ -156,7 +157,7 @@ export async function getAccessoryState(branch: string, period: { from: string; 
   const [branches, stock, ledger, needs, reports] = await sql.transaction([
     sql`select name, exists(select 1 from accessory_commands c where c.branch=b.name and c.payload->>'kind'='setup') as ready
       from accessory_branches b where not b.archived order by name`,
-    sql`select label,quantity from accessory_balances where branch=${branch} order by label`,
+    sql`select label,quantity from accessory_balances where branch=${branch} and not archived order by label`,
     sql`select l.id::text,l.reason,l.delta,l.balance_after as after,l.note,b.label,c.at,c.actor_name as actor
       from accessory_ledger l join accessory_commands c on c.id=l.command_id
       join accessory_balances b on b.branch=l.branch and b.item_key=l.item_key

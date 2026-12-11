@@ -16,9 +16,9 @@ export async function centerDirectory(actor: Actor): Promise<Directory> {
           where o.branch=b.name and not exists(select 1 from center_spools s where s.branch=b.name and s.source_row=r.pos)),0))::float8 grams,
       coalesce((select sum(quantity) from accessory_balances where branch=b.name),0)::float8 units,
       (select coalesce(sum(quantity),0)::float8 from center_products where branch=b.name) as "productUnits",
-      (select count(*)::int from center_products where branch=b.name) as "productItems",
+      (select count(*)::int from center_products where branch=b.name and not archived) as "productItems",
       exists(select 1 from accessory_commands where branch=b.name and payload->>'kind'='setup') ready,
-      coalesce((select jsonb_array_length(data->'spools') from center_openings where branch=b.name),0) -
+      coalesce((select count(*)::int from center_openings o cross join lateral jsonb_array_elements(o.data->'spools') r where o.branch=b.name and not (r ? 'deleted')),0) -
         (select count(*)::int from center_spools where branch=b.name and source_row is not null) unlinked,
       (select count(*)::int from tidigo_procurement_requests where branch=b.name and status in ('SENT','PARTIAL')) shipping
       from accessory_branches b where not b.archived and (${staff} or exists(select 1 from center_coaches c where c.branch=b.name and c.user_id=${actor.id})) order by b.name`,
@@ -32,8 +32,8 @@ export async function centerDetail(branch:string,actor:Actor):Promise<CenterDeta
   const [,stock,counts,history,info,linked]=await sql.transaction([
     sql`select tidigo_center_assert(exists(select 1 from accessory_branches b where b.name=${branch} and not b.archived and
       (${isStaff(actor)} or exists(select 1 from center_coaches c where c.branch=b.name and c.user_id=${actor.id}))),'CENTER_ACCESS')`,
-    sql`select 'accessory' kind,item_key key,label,'' code,'' color,quantity::float8 quantity,'' status from accessory_balances where branch=${branch}
-      union all select 'product',item_key,label,'','',quantity::float8,'' from center_products where branch=${branch}
+    sql`select 'accessory' kind,item_key key,label,'' code,'' color,quantity::float8 quantity,'' status from accessory_balances where branch=${branch} and not archived
+      union all select 'product',item_key,label,'','',quantity::float8,'' from center_products where branch=${branch} and not archived
       union all select 'filament',i.id::text,i.product,i.code,i.color,i.remaining_grams::float8,i.status from inventory_items i join center_spools s on s.item_id=i.id where s.branch=${branch} order by kind,label,code`,
     sql`select c.id,c.label,case when c.kind='filament' then 'g' else 'unit' end unit,c.book::float8,c.physical::float8,
       m.data->>'note' note,m.actor_name actor,m.at,c.state,r.actor_name reviewer from center_counts c join center_commands m on m.id=c.id
@@ -82,7 +82,9 @@ export async function saveCenter(cmd:ReturnType<typeof centerCommand>,actor:Acto
       sql`update accessory_branches set display_name=${cmd.label} where name=${branch}`);
   }
   if (cmd.action === "archive") {
-    q.push(sql`select tidigo_center_assert(not exists(select 1 from center_openings where branch=${branch})
+    q.push(sql`select tidigo_center_assert(not exists(select 1 from center_openings where branch=${branch} and
+      (exists(select 1 from jsonb_array_elements(data->'spools') spool where not (spool ? 'deleted'))
+       or (not applied and jsonb_array_length(data->'accessories')>0)))
       and not exists(select 1 from center_spools where branch=${branch})
       and not exists(select 1 from accessory_balances where branch=${branch} and quantity<>0)
       and not exists(select 1 from center_products where branch=${branch} and quantity<>0)
@@ -91,12 +93,14 @@ export async function saveCenter(cmd:ReturnType<typeof centerCommand>,actor:Acto
       'CENTER_IN_USE')`);
     if (cmd.destination) {
       q.push(sql`select tidigo_center_assert(exists(select 1 from accessory_branches where name=${cmd.destination} and not archived),'CENTER_TARGET')`,
-        sql`update accessory_needs set branch=${cmd.destination} where branch=${branch} and stage='SENT' and received<quantity`);
+        sql`update accessory_needs set branch=${cmd.destination} where branch=${branch} and
+          (stage='SENT' or (${cmd.moveOpen===true} and stage<>'REJECTED')) and received<quantity`);
     }
     q.push(sql`select tidigo_center_assert(not exists(select 1 from accessory_needs where branch=${branch}
       and stage<>'REJECTED' and received<quantity),'CENTER_PENDING')`,
       sql`update accessory_branches set archived=true where name=${branch}`);
   }
+  if (cmd.action==="manageItem") q.push(sql`select tidigo_manage_center_item(${id})`);
   if(cmd.action==="use") q.push(sql`insert into accessory_commands(id,branch,actor_id,actor_name,payload) values(${id},${branch},${actor.id},${actor.name},${data}::jsonb)`,
     sql`select tidigo_accessory_post(${id},${branch},${cmd.label},${cmd.reason},${cmd.quantity},${cmd.note},null,null)`);
   if(cmd.action==="assign") q.push(sql`select tidigo_center_assert(exists(select 1 from app_users where id=${cmd.userId} and role='COACH' and status='ACTIVE'),'CENTER_COACH')`,
@@ -125,7 +129,7 @@ export async function saveCenter(cmd:ReturnType<typeof centerCommand>,actor:Acto
     for(const item of cmd.items) q.push(sql`select tidigo_accessory_post(${id},${branch},${item.label},'OPEN',${item.quantity},'Saldo fisik. Kiriman sebelum opname sudah termasuk.',null,null)`);
     q.push(sql`update center_openings set applied=true where branch=${branch}`);
   }
-  if(cmd.action==="link") q.push(sql`select tidigo_center_assert(${cmd.row}::int is null or exists(select 1 from center_openings where branch=${branch} and jsonb_array_length(data->'spools')>=${cmd.row}::int),'CENTER_SOURCE')`,
+  if(cmd.action==="link") q.push(sql`select tidigo_center_assert(${cmd.row}::int is null or exists(select 1 from center_openings where branch=${branch} and jsonb_array_length(data->'spools')>=${cmd.row}::int and not ((data->'spools'->(${cmd.row}::int-1)) ? 'deleted')),'CENTER_SOURCE')`,
     sql`with linked as (insert into center_spools(branch,item_id,source_row) select ${branch},id,${cmd.row}::int from inventory_items where upper(code)=${cmd.code} returning item_id)
     select tidigo_center_assert(exists(select 1 from linked),'CENTER_BARCODE')`);
   if(cmd.action==="count") {

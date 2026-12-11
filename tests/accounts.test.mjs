@@ -108,6 +108,33 @@ test("center stock reconciles a historical delivery once and protects counts dur
   assert.equal(state.counts.filter(c=>c.state==="APPROVED").length,2);
 });
 
+test("center CRUD handles manual and registered filament, accessories and products", async () => {
+  const actor=(await owner()).user, branch="CRUD TEST";
+  const {centerCommand}=load("center-input"), {saveCenter,centerDetail,centerDirectory}=load("center-db");
+  const post=(action,values={})=>saveCenter(centerCommand({id:nodeCrypto.randomUUID(),branch,action,...values},actor),actor);
+  await post("create");
+  for(const kind of ["accessory","product","manual"]){
+    const cmd={kind,label:"Test item",color:"Pink",quantity:7};
+    await post("manageItem",{...cmd,mode:"add"});
+    const old={key:kind==="manual"?1:"test item",oldLabel:cmd.label,oldColor:cmd.color,oldQuantity:7};
+    await post("manageItem",{...cmd,...old,mode:"edit",label:"Updated",quantity:5});
+    await assert.rejects(post("manageItem",{...cmd,...old,mode:"remove"}),/CENTER_STALE/);
+    const updated=await centerDetail(branch,actor);
+    if(kind==="manual")assert.equal(updated.snapshot.spools[0].grams,5);
+    else assert.equal(updated.stock.find(s=>s.kind===kind&&s.label==="Updated").quantity,5);
+    await post("manageItem",{...cmd,...old,key:kind==="manual"?1:"updated",oldLabel:"Updated",oldQuantity:5,mode:"remove"});
+    assert.equal((await centerDetail(branch,actor)).stock.filter(s=>s.kind===kind).length,0);
+  }
+  const item=await stock(actor);
+  await post("link",{code:item.code});
+  let row=(await centerDetail(branch,actor)).stock.find(s=>s.kind==="filament");
+  await post("manageItem",{mode:"edit",kind:"filament",key:row.key,oldLabel:row.label,oldColor:row.color,
+    oldQuantity:row.quantity,label:"Updated PLA",color:"Red",quantity:333});
+  await post("manageItem",{mode:"remove",kind:"filament",key:row.key,oldLabel:"Updated PLA",oldColor:"Red",oldQuantity:333});
+  const summary=(await centerDirectory(actor)).branches.find(b=>b.name===branch);
+  assert.deepEqual([summary.grams,summary.unlinked,summary.units,summary.productItems],[0,0,0,0]);
+});
+
 test("center management moves open shipments on archive without posting a receipt", async () => {
   const actor=(await owner()).user;
   const {centerCommand}=load("center-input"), {saveCenter,centerDirectory,centerDetail}=load("center-db");

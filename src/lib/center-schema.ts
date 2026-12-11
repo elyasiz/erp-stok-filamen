@@ -3,6 +3,7 @@ import { accountSql } from "./audit-db";
 import { ensureProductSchema } from "./center-products";
 import { ensureUsageSchema } from "./usage-db";
 import { ensureAccountSchema } from "./account-db";
+import { centerItemFunction } from "./center-items";
 
 let ready: Promise<void> | null = null;
 export function ensureCenterSchema() {
@@ -33,6 +34,7 @@ export function ensureCenterSchema() {
       sql`create or replace trigger center_remove_spool before delete on inventory_items for each row execute function tidigo_center_grams()`,
       sql`create or replace function tidigo_center_assert(ok boolean, msg text) returns void language plpgsql as $$
         begin if ok is not true then raise exception '%', msg; end if; end $$`,
+      centerItemFunction(sql),
       sql`create or replace function tidigo_review_count(p_review uuid,p_count uuid,p_branch text,p_approve boolean) returns void language plpgsql as $$
         declare c record; a record; inv record;
         begin

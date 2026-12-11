@@ -14,6 +14,7 @@ export async function ensureProductSchema() {
         branch text references accessory_branches, item_key text not null, label text not null,
         quantity bigint not null default 0 check (quantity >= 0), primary key (branch, item_key)
       )`,
+      sql`alter table center_products add column if not exists archived boolean not null default false`,
       sql`create table if not exists center_product_moves (
         command_id uuid primary key, branch text not null, item_key text not null,
         reason text not null, delta bigint not null, balance bigint not null check (balance >= 0),

@@ -4,7 +4,7 @@ export function centerLabel(branch: string) {
 export type Snapshot = {
   day: string; deliveryDay: string;
   accessories: { label: string; physical: number; delivery: number }[];
-  spools: { brand: string; color: string; grams: number }[];
+  spools: { brand: string; color: string; grams: number; deleted?: boolean }[];
 };
 export const stockCategories = {filament:"Stok Filamen", accessory:"Stok Perlengkapan Workshop", product:"Stok Produk TIDIGO"} as const;
 export type CenterStock = { kind: keyof typeof stockCategories; key: string; label: string; code: string; color: string; quantity: number; status: string };

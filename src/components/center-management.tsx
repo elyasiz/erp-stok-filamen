@@ -10,6 +10,7 @@ export default function CenterManagement({current, choices, shipping, busy, save
 }) {
   const [label, setLabel] = useState(current.label);
   const [destination, setDestination] = useState("");
+  const [moveOpen,setMoveOpen] = useState(false);
   return <details className="acc-panel"><summary>Kelola center</summary>
     <form className="acc-form" onSubmit={async event => {
       event.preventDefault();
@@ -21,14 +22,15 @@ export default function CenterManagement({current, choices, shipping, busy, save
     <details><summary>Hapus dari daftar center</summary>
       <form className="acc-form" onSubmit={async event=>{
         event.preventDefault();
-        if (await save({action:"archive", destination:destination || null}, "Center dihapus dari daftar.")) onRemoved();
+        if (await save({action:"archive", destination:destination || null, moveOpen}, "Center dihapus dari daftar.")) onRemoved();
       }}>
         <p>Riwayat transaksi tetap tersimpan. Center yang memiliki stok atau penugasan aktif perlu diselesaikan terlebih dahulu.</p>
-        {shipping>0 && <label>Pindahkan {shipping} kiriman berjalan ke<select required value={destination} onChange={e=>setDestination(e.target.value)}>
+        <label><span><input type="checkbox" checked={moveOpen} onChange={e=>setMoveOpen(e.target.checked)}/> Pindahkan juga semua pengajuan terbuka ke center tujuan</span></label>
+        {(shipping>0 || moveOpen) && <label>Center tujuan pengadaan ({shipping} kiriman berjalan)<select required value={destination} onChange={e=>setDestination(e.target.value)}>
           <option value="">Pilih center tujuan</option>
           {choices.filter(item=>item.name!==current.name).map(item=><option key={item.name} value={item.name}>{item.label}</option>)}
         </select></label>}
-        <button className="button secondary" disabled={busy || (shipping>0 && !destination)}>Hapus {current.label} dari daftar</button>
+        <button className="button secondary" disabled={busy || ((shipping>0 || moveOpen) && !destination)}>Hapus {current.label} dari daftar</button>
       </form>
     </details>
   </details>;

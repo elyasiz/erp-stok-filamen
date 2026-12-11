@@ -11,6 +11,7 @@ import ProcurementView from "./procurement-view";
 import CenterImport, { type SaveCenter } from "./center-import";
 import "./accessories.css";
 import "./center.css";
+import CenterStockEditor from "./center-stock-editor";
 import CenterManagement from "./center-management";
 import CenterProductForm from "./center-product-form";
 import CenterFilamentOpening from "./center-filament-opening";
@@ -63,7 +64,7 @@ export default function CenterView({onNavigate}:{onNavigate:(v:ViewId)=>void}){
   };
   const spools=data?.stock.filter(s=>s.kind==="filament")??[], accessories=data?.stock.filter(s=>s.kind==="accessory")??[];
   const products=data?.stock.filter(s=>s.kind==="product")??[];
-  const unlinkedSpools = data?.snapshot?.spools.filter((_, i) => !data.linkedRows.includes(i + 1)) ?? [];
+  const unlinkedSpools = data?.snapshot?.spools.filter((s, i) => !s.deleted && !data.linkedRows.includes(i + 1)) ?? [];
   const filamentGrams = spools.reduce((sum, row) => sum + row.quantity, 0)
     + unlinkedSpools.reduce((sum, row) => sum + row.grams, 0);
   const category=(Object.keys(stockCategories) as CenterStock["kind"][]).find(kind=>stockCategories[kind]===tab);
@@ -87,7 +88,7 @@ export default function CenterView({onNavigate}:{onNavigate:(v:ViewId)=>void}){
       <div><span>Produk TIDIGO</span><strong>{products.length ? nf.format(products.reduce((n,s)=>n+s.quantity,0))+" unit" : "Belum ada produk"}</strong><small>{products.length} jenis terdaftar</small></div>
       <div><span>Kiriman berjalan</span><strong>{data.shipping}</strong><small>Dikirim atau diterima sebagian</small></div></div>
       {data.snapshot && <section className="acc-panel"><h2>Hasil hitung fisik · {formatDate(data.snapshot.day+"T12:00:00+07:00",false)}</h2>
-        <p>{data.snapshot.spools.length} baris filamen dengan berat total <strong>{nf.format(data.snapshot.spools.reduce((n,s)=>n+s.grams,0))} g</strong>. {data.snapshot.spools.length-data.linkedRows.length} baris menunggu pencocokan barcode.</p>
+        <p>{data.snapshot.spools.filter(s=>!s.deleted).length} baris filamen dengan berat total <strong>{nf.format(data.snapshot.spools.reduce((n,s)=>n+s.grams,0))} g</strong>. {unlinkedSpools.length} baris menunggu pencocokan barcode.</p>
         <p>{data.snapshot.accessories.length} jenis perlengkapan · {data.ready?"Saldo operasional tersedia.":"Saldo awal menunggu pemeriksaan Admin."}</p><button className="acc-text" onClick={()=>setTab(stockCategories.filament)}>Lihat filamen</button> <button className="acc-text" onClick={()=>setTab(stockCategories.accessory)}>Lihat perlengkapan</button></section>}
       <div className="acc-panel"><div className="acc-section-head"><h2>Operasional center</h2></div><div className="acc-tools">{["Catat pemakaian","Terima kiriman","Ajukan barang"].map(a=><button className="button secondary" key={a} onClick={()=>setAction(a===action?"":a)}>{a}</button>)}</div>
       {action==="Catat pemakaian" && <><p><button className="acc-text" onClick={()=>onNavigate("usage-start")}>Mulai penggunaan filamen dengan barcode</button></p>
@@ -101,7 +102,7 @@ export default function CenterView({onNavigate}:{onNavigate:(v:ViewId)=>void}){
       <p>Opname terakhir · {last?formatDate(last.at):data.snapshot?data.snapshot.day+" (dokumen awal)":"Belum ada"}</p></section>
       {staff && <CenterManagement current={{name:selected,label:displayName(selected)}} choices={(dir?.branches??[]).map(b=>({name:b.name,label:displayName(b.name)}))} shipping={data.shipping} busy={busy} save={save} onRemoved={()=>choose("")}/>}
       {staff && <details className="acc-panel"><summary>Penugasan coach</summary><form className="acc-form" onSubmit={async e=>{e.preventDefault();await save({action:"assign",userId:new FormData(e.currentTarget).get("coach")},"Penugasan coach diperbarui.");}}><label>Coach untuk {displayName(selected)}<select required name="coach" defaultValue=""><option value="">Pilih akun coach</option>{dir?.coaches.map(c=><option value={c.id} key={c.id}>{c.name} · {c.branch?displayName(c.branch):"Belum ditugaskan"}</option>)}</select></label><button className="button secondary" disabled={busy}>Simpan penugasan</button></form></details>}</>}
-    {category && <><label className="acc-form">Cari {category==="filament"?"filamen atau barcode":category==="product"?"produk TIDIGO":"perlengkapan workshop"}<input type="search" value={search} onChange={e=>setSearch(e.target.value)}/></label>
+    {category && <>{staff && <CenterStockEditor key={category} kind={category} data={data} busy={busy} save={save}/>}<label className="acc-form">Cari {category==="filament"?"filamen atau barcode":category==="product"?"produk TIDIGO":"perlengkapan workshop"}<input type="search" value={search} onChange={e=>setSearch(e.target.value)}/></label>
       <section className="acc-panel"><h2>{stockCategories[category]}</h2>
         {visibleStock.length ? <div className="acc-scroll"><table className="acc-table"><thead><tr><th>{category==="filament"?"Barcode dan filamen":"Nama barang dan varian"}</th><th>Saldo</th></tr></thead><tbody>
           {visibleStock.map(s=><tr key={s.key}><td>{stockName(s)}</td><td>{nf.format(s.quantity)} {unit(s)}</td></tr>)}
@@ -113,9 +114,9 @@ export default function CenterView({onNavigate}:{onNavigate:(v:ViewId)=>void}){
         <p>Saldo awal menunggu pengesahan. Kiriman sebelumnya sudah termasuk dalam hitungan fisik.</p>
         <div className="acc-scroll"><table className="acc-table"><thead><tr><th>Perlengkapan</th><th>Stok Awal di Excel</th><th>Kiriman {data.snapshot.deliveryDay}</th></tr></thead>
         <tbody>{data.snapshot.accessories.filter(r=>r.label.toLowerCase().includes(search.toLowerCase())).map(r=><tr key={r.label}><td>{r.label}</td><td>{r.physical}</td><td>{r.delivery}</td></tr>)}</tbody></table></div></section>}
-      {category==="filament" && data.snapshot && <section className="acc-panel"><h2>Filamen hasil opname {data.snapshot.day}</h2><div className="acc-scroll"><table className="acc-table"><thead><tr><th>Baris</th><th>Merek / warna</th><th>Berat fisik</th><th>Barcode ERP</th></tr></thead><tbody>{data.snapshot.spools.map((s,i)=>(s.brand+" "+s.color).toLowerCase().includes(search.toLowerCase()) && <tr key={i}><td>{i+1}</td><td>{s.brand} · {s.color}</td><td>{s.grams} g</td><td>{data.linkedRows.includes(i+1)?"Terhubung":"Belum dicocokkan"}</td></tr>)}</tbody></table></div></section>}
+      {category==="filament" && data.snapshot && <section className="acc-panel"><h2>Filamen hasil opname {data.snapshot.day}</h2><div className="acc-scroll"><table className="acc-table"><thead><tr><th>Baris</th><th>Merek / warna</th><th>Berat fisik</th><th>Barcode ERP</th></tr></thead><tbody>{data.snapshot.spools.map((s,i)=>!s.deleted && (s.brand+" "+s.color).toLowerCase().includes(search.toLowerCase()) && <tr key={i}><td>{i+1}</td><td>{s.brand} · {s.color}</td><td>{s.grams} g</td><td>{data.linkedRows.includes(i+1)?"Terhubung":"Belum dicocokkan"}</td></tr>)}</tbody></table></div></section>}
       {category==="filament" && staff && <details className="acc-panel"><summary>Hubungkan barcode filamen</summary><form className="acc-form" onSubmit={async e=>{e.preventDefault();const form=e.currentTarget,f=new FormData(form);if(await save({action:"link",code:f.get("code"),row:Number(f.get("row"))||null},"Barcode terhubung ke center."))form.reset();}}>
-        <label>Barcode yang terdaftar di ERP<input name="code" required maxLength={40}/></label>{data.snapshot && <label>Baris fisik yang cocok<select name="row"><option value="">Spool di luar dokumen awal</option>{data.snapshot.spools.map((s,i)=>!data.linkedRows.includes(i+1)&&<option key={i} value={i+1}>{i+1}. {s.brand} {s.color} · {s.grams} g</option>)}</select></label>}
+        <label>Barcode yang terdaftar di ERP<input name="code" required maxLength={40}/></label>{data.snapshot && <label>Baris fisik yang cocok<select name="row"><option value="">Spool di luar dokumen awal</option>{data.snapshot.spools.map((s,i)=>!s.deleted && !data.linkedRows.includes(i+1)&&<option key={i} value={i+1}>{i+1}. {s.brand} {s.color} · {s.grams} g</option>)}</select></label>}
         <button className="button primary" disabled={busy}>Hubungkan ke center</button></form><button className="acc-text" onClick={()=>onNavigate("inventory")}>Buka Stok filamen untuk mendaftarkan barcode baru</button></details>}</>}
     {tab==="Riwayat Stok" && <section className="acc-panel"><h2>Riwayat stok center</h2>{data.history.length?<div className="acc-scroll"><table className="acc-table"><thead><tr><th>Waktu WIB / PIC</th><th>Barang / kegiatan</th><th>Perubahan</th><th>Saldo akhir</th></tr></thead><tbody>{data.history.map((r,i)=><tr key={i}><td>{formatDate(r.at)}<small>{r.actor}</small></td><td>{r.label}<small>{eventLabels[r.reason]??r.reason} · {r.note}</small></td><td>{r.delta==null?"Sudah termasuk opname":nf.format(r.delta)+" "+r.unit}</td><td>{r.balance==null?"—":nf.format(r.balance)+" "+r.unit}</td></tr>)}</tbody></table></div>:<p className="acc-empty">Belum ada riwayat stok.</p>}</section>}
     {tab==="Stok Opname" && <>{staff && <CenterImport snapshot={data.snapshot?.accessories.length ? data.snapshot : null} ready={data.ready} busy={busy} save={save}/>}

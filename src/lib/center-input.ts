@@ -46,12 +46,29 @@ export function centerCommand(raw: Record<string, unknown>, actor: Actor) {
   }
   if(!isStaff(actor)) throw new AccessoryError(403,"Hubungi Admin Stok untuk tindakan ini.");
   switch(raw.action) {
+    case "manageItem": {
+      if (raw.mode !== "add" && raw.mode !== "edit" && raw.mode !== "remove") invalid("Pilih tindakan barang.");
+      if (!["manual","filament","accessory","product"].includes(String(raw.kind))) invalid("Kategori barang tidak valid.");
+      const kind = raw.kind as "manual"|"filament"|"accessory"|"product";
+      if (kind==="filament" && raw.mode==="add") invalid("Gunakan pendaftaran barcode.");
+      const filament = kind==="manual" || kind==="filament";
+      const quantity = (n:unknown)=>filament ? weight(n) : amount(n,0);
+      const previous = raw.mode==="add" ? null : {
+        key: kind==="manual" ? String(amount(raw.key,1)) : kind==="filament" ? identifier(raw.key) : itemLabel(raw.key),
+        label:field(raw.oldLabel,"nama sebelumnya",120), color:filament ? field(raw.oldColor,"warna sebelumnya",60) : "",
+        quantity:quantity(raw.oldQuantity),
+      };
+      return {...base,action:"manageItem" as const,kind,mode:raw.mode,previous,
+        label:raw.mode==="remove" ? "" : field(raw.label,"nama barang",filament ? 100 : 90),
+        color:filament && raw.mode!=="remove" ? field(raw.color,"warna",60) : "",
+        quantity:raw.mode==="remove" ? 0 : quantity(raw.quantity), day:jakartaDay()};
+    }
     case "create": return {...base,action:"create" as const};
     case "rename": return {...base, action:"rename" as const, label:field(raw.label,"nama center",60)};
     case "archive": {
       const destination = raw.destination ? branchName(raw.destination) : null;
       if (destination === base.branch) invalid("Pilih center tujuan lain.");
-      return {...base, action:"archive" as const, destination};
+      return {...base, action:"archive" as const, destination, ...(raw.moveOpen===true ? {moveOpen:true} : {})};
     }
     case "assign": return {...base,action:"assign" as const,userId:identifier(raw.userId)};
     case "snapshot": return {...base,action:"snapshot" as const,data:snapshot(raw)};
