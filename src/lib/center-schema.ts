@@ -16,6 +16,13 @@ export function ensureCenterSchema() {
       sql`select pg_advisory_xact_lock(13826410)`,
       sql`insert into accessory_branches(name) values ('BSD 2') on conflict do nothing`,
       sql`create table if not exists center_coaches (user_id uuid primary key references app_users, branch text not null references accessory_branches)`,
+      sql`create table if not exists printing_boards (
+        branch text primary key references accessory_branches, revision integer not null default 0,
+        data jsonb not null default '{"printers":[],"jobs":[]}'::jsonb)`,
+      sql`create table if not exists printing_history (
+        id uuid primary key, branch text not null references accessory_branches,
+        ended_at timestamptz not null default now(), data jsonb not null)`,
+      sql`create index if not exists printing_history_branch on printing_history(branch, ended_at desc)`,
       sql`create table if not exists center_commands (id uuid primary key, branch text not null references accessory_branches, actor_id uuid not null, actor_name text not null, data jsonb not null, at timestamptz not null default now())`,
       sql`create table if not exists center_openings (branch text primary key references accessory_branches, command_id uuid unique not null references center_commands, data jsonb not null, applied boolean not null)`,
       sql`create table if not exists center_spools (item_id uuid primary key references inventory_items on delete cascade, branch text not null references accessory_branches, source_row integer, unique(branch,source_row))`,

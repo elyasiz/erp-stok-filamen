@@ -82,6 +82,8 @@ export async function saveCenter(cmd:ReturnType<typeof centerCommand>,actor:Acto
       sql`update accessory_branches set display_name=${cmd.label} where name=${branch}`);
   }
   if (cmd.action === "archive") {
+    q.push(sql`select tidigo_center_assert(not exists(select 1 from printing_boards where branch=${branch}
+      and jsonb_array_length(data->'jobs')>0),'CENTER_PRINTING')`);
     q.push(sql`select tidigo_center_assert(not exists(select 1 from center_openings where branch=${branch} and
       (exists(select 1 from jsonb_array_elements(data->'spools') spool where not (spool ? 'deleted'))
        or (not applied and jsonb_array_length(data->'accessories')>0)))

@@ -1,6 +1,6 @@
 "use client";
 
-import { BarChart3, Bell, Boxes, ChevronDown, ClipboardCheck, ClipboardPenLine, Clock3, History, LayoutDashboard, Menu, Package, PackagePlus, Plus, Scale, ScanBarcode, ScanLine, Search, Settings, ShoppingCart, Users, X } from "lucide-react";
+import { BarChart3, Bell, Boxes, ChevronDown, ClipboardCheck, ClipboardPenLine, Clock3, History, LayoutDashboard, Menu, Package, PackagePlus, Plus, Printer, Scale, ScanBarcode, ScanLine, Search, Settings, ShoppingCart, Users, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import Image from "next/image";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -27,6 +27,7 @@ const navigation: Array<{ label: string; items: Array<{ label: string; icon: Luc
   {
     label: "Operasional",
     items: [
+      { label: "Printing Hub", icon: Printer, view: "printing" },
       { label: "Pengadaan Barang", icon: ShoppingCart, view: "procurement" },
       { label: "Barang masuk", icon: PackagePlus, view: "receipt" },
       { label: "Mulai penggunaan", icon: ScanLine, view: "usage-start" },
@@ -135,7 +136,7 @@ function Sidebar({ open, activeView, onClose, onSelect, reports }: { reports: Re
   );
 }
 
-const viewHashes: Partial<Record<ViewId, string>> = { center: "#stok-center", accessories: "#stok-aksesori", procurement: "#pengadaan-barang" };
+const viewHashes: Partial<Record<ViewId, string>> = { center: "#stok-center", printing: "#printing-hub", accessories: "#stok-aksesori", procurement: "#pengadaan-barang" };
 function viewFromHash(): ViewId {
   if (typeof window === "undefined") return "dashboard";
   return (Object.entries(viewHashes).find(([, hash]) => hash === window.location.hash)?.[0] as ViewId | undefined) ?? "dashboard";
@@ -202,7 +203,7 @@ function Workspace() {
         </main>
       </div>
 
-      <button className="mobile-scan" onClick={() => selectView("usage-start")} aria-label="Mulai scan barcode"><Plus size={19} /><ScanBarcode size={21} /></button>
+      {view !== "printing" && <button className="mobile-scan" onClick={() => selectView("usage-start")} aria-label="Mulai scan barcode"><Plus size={19} /><ScanBarcode size={21} /></button>}
     </div>
   );
 }
