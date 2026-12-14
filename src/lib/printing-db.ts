@@ -32,7 +32,8 @@ export async function readPrinting(actor: Actor, selected: string | null): Promi
       order by ended_at desc limit 100) h) history`;
   if (requested && !row.branch) throw denied();
   return { centers: row.centers ?? [], branch: row.branch ?? "", revision: row.revision ?? 0,
-    printers: row.board?.printers ?? [], jobs: row.board?.jobs ?? [], history: row.history ?? [], now: Date.now() };
+    printers: row.board?.printers ?? [], jobs: row.board?.jobs ?? [], school:row.board?.school,
+    history: row.history ?? [], now: Date.now() };
 }
 
 export async function writePrinting(actor: Actor, raw: Record<string, unknown>) {
@@ -64,7 +65,7 @@ export async function writePrinting(actor: Actor, raw: Record<string, unknown>) 
       where branch=${branch} and revision=${revision} returning branch)
       select tidigo_center_assert(exists(select 1 from changed),'PRINT_STALE')`,
     sql`insert into audit_events(id,actor_user_id,actor_name,action,entity_type,entity_id,reason,after_data)
-      values(${id},${actor.id},${actor.name},${"PRINT_" + cmd.action.toUpperCase()},'printing',${cmd.target ?? id},
+      values(${id},${actor.id},${actor.name},${"PRINT_" + cmd.action.toUpperCase()},'printing',${("target" in cmd && cmd.target) || id},
         ${branch},${JSON.stringify({branch, revision: revision + 1, digest})}::jsonb)`,
   ];
   if (closed) queries.push(sql`insert into printing_history(id,branch,data)

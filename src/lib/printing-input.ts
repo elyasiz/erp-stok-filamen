@@ -1,3 +1,5 @@
+import {applySchool, schoolCommand, closeWorks, validateWindows} from "./printing-school-input";
+import {defaults} from "./printing-school";
 import { isStaff, type Actor } from "./account-types";
 import { AccessoryError, amount, field, identifier } from "./accessory-input";
 import { MINUTE, schedule, type Action, type Board, type RecordedPlate } from "./printing";
@@ -24,7 +26,7 @@ export function printAction(raw: Record<string, unknown>, actor: Actor): Action 
         minutes: amount(raw.minutes, 1, "durasi cetak (menit)", 10080), note: field(raw.note, "catatan", 300, 0)};
     case "start": case "prioritize": case "extend": case "cancel": case "complete": case "fail": case "removePrinter":
       return {action, target: identifier(target)};
-    default: throw new AccessoryError(400, "Tindakan cetak tidak dikenal.");
+    default: return schoolCommand(raw,actor);
   }
 }
 
@@ -44,6 +46,12 @@ export function applyPrintAction(board: Board, cmd: Action, id: string, actor: A
     if (cmd.target && !printer) conflict("Printer tidak ditemukan.");
     if (printer) Object.assign(printer, {name: cmd.name, gap: cmd.gap});
     else printers.push({id, name: cmd.name, gap: cmd.gap, lastEnd: null});
+    validateWindows(board,board.school?.hours??defaults);
+    return null;
+  }
+  if(cmd.action==="work"||cmd.action==="removeWork"||cmd.action==="lesson"||cmd.action==="removeLesson"||
+    cmd.action==="advance"||cmd.action==="hours"||cmd.action==="enqueue"){
+    applySchool(board,cmd,id,actor,now);
     return null;
   }
   const job = jobs.find(j => j.id === cmd.target);
@@ -56,7 +64,10 @@ export function applyPrintAction(board: Board, cmd: Action, id: string, actor: A
         jobs.splice(jobs.indexOf(job), 1);
         jobs.push(job);
       }
-      Object.assign(job, input);
+      if(job.items) {
+        Object.assign(job,{printerId:cmd.printerId,minutes:cmd.minutes,ready:cmd.ready,note:cmd.note});
+        validateWindows(board,board.school?.hours??defaults);
+      } else Object.assign(job, input);
     } else jobs.push({...input, id, coach: actor.name, started: null});
     return null;
   }
@@ -64,7 +75,7 @@ export function applyPrintAction(board: Board, cmd: Action, id: string, actor: A
   const printer = printers.find(p => p.id === job.printerId);
   if (!printer) conflict("Printer tidak ditemukan.");
   if (cmd.action === "start") {
-    const plan = schedule(printer, jobs, now);
+    const plan = schedule(printer, jobs, now,board.school?.hours);
     if (!plan.canStart || plan.slots[0].job !== job) conflict("Printer belum siap atau ada plate lebih dulu.");
     job.started = now;
     return null;
@@ -84,5 +95,6 @@ export function applyPrintAction(board: Board, cmd: Action, id: string, actor: A
     conflict("Status plate sudah berubah. Periksa antrean terbaru.");
   if (job.started !== null) printer.lastEnd = now;
   jobs.splice(jobs.indexOf(job), 1);
+  closeWorks(board,job,cmd.action,actor,now);
   return {...job, printerName: printer.name, outcome: cmd.action, ended: now, closedBy: actor.name};
 }

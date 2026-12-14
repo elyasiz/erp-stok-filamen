@@ -7,12 +7,17 @@ import { isStaff } from "@/lib/account-types";
 import { centerLabel } from "@/lib/center-data";
 import { clock, MINUTE, release, schedule, type Action, type PrintData, type Slot } from "@/lib/printing";
 import PrintingDialog, {type Editor} from "./printing-dialog";
+import {dateLabel, dayOf, dueDate} from "@/lib/printing-school";
+import SchoolPage,{SchoolNav,type Page} from "./printing-school";
 import "./printing.css";
+import "./printing-school.css";
 
 const endpoint = "/api/v1/printing";
 const labels = { complete:"Selesai", cancel:"Dibatalkan", fail:"Gagal" };
 const notices: Record<Action["action"],string> = {
-  printer:"Printer tersimpan.", removePrinter:"Printer dihapus.", plate:"Antrean tersimpan.", prioritize:"Urutan diperbarui.",
+  lesson:"Sesi sekolah tersimpan.", hours:"Jam produksi diperbarui.", work:"Proyek murid tersimpan.",
+  advance:"Status proyek diperbarui.", removeLesson:"Sesi dihapus.", removeWork:"Draf proyek dihapus.",
+  enqueue:"Plate sekolah masuk antrean.", printer:"Printer tersimpan.", removePrinter:"Printer dihapus.", plate:"Antrean tersimpan.", prioritize:"Urutan diperbarui.",
   complete:"Hasil cetak dicatat di riwayat.", cancel:"Cetakan dibatalkan.", fail:"Cetakan gagal dicatat di riwayat.",
   start:"Waktu cetak mulai dihitung.", extend:"Estimasi diperpanjang 5 menit.",
 };
@@ -21,8 +26,8 @@ function duration(ms: number) {
   const seconds = Math.max(0,Math.ceil(ms/1000));
   return Math.floor(seconds/60) + ":" + String(seconds%60).padStart(2,"0");
 }
-function SlotRow({slot, position, now, open, send, busy, canStart, canPrioritize, machine}: Controls & {
-  slot: Slot; position: number; canStart: boolean; canPrioritize: boolean; machine: string;
+function SlotRow({slot, position, now, open, send, busy, canStart, canPrioritize, machine, due}: Controls & {
+  slot: Slot; position: number; canStart: boolean; canPrioritize: boolean; machine: string; due?:string;
 }) {
   const { job, start, end, late } = slot;
   const running = job.started !== null;
@@ -41,13 +46,14 @@ function SlotRow({slot, position, now, open, send, busy, canStart, canPrioritize
     <div className="ph-time">
       <strong>{clock(start,now)} – {clock(end,now)}</strong>
       <p>{job.minutes} menit · Kelas hingga {clock(job.classEnd,now)}</p>
+      {due && <p className={dayOf(Math.max(end,now))>due?"ph-risk":"ph-note"}>Serah terima {dateLabel(due)}{dayOf(Math.max(end,now))>due?" · Lewat tenggat":""}</p>}
       {late && <span className="ph-late"><Clock3 size={13}/>{start>=job.classEnd ? "Mulai setelah kelas" : "Selesai setelah kelas"}</span>}
     </div>
     <div className="ph-controls">
       {running ? <>
         <button className="button primary" disabled={busy} onClick={()=>confirm("complete","Cetakan selesai?","Pastikan hasil cetak sudah diperiksa.","Ya, selesai")}><Check size={16}/>Selesai</button>
         <button className="button secondary" disabled={busy} onClick={()=>send({action:"extend",target})}>+5 mnt</button>
-        <button className="ph-link ph-risk" disabled={busy} onClick={()=>confirm("fail","Catat cetak gagal?","Plate bisa dijadwalkan ulang melalui Riwayat.","Catat gagal")}>Gagal</button>
+        <button className="ph-link ph-risk" disabled={busy} onClick={()=>confirm("fail","Catat cetak gagal?",job.items?"Proyek kembali ke daftar siap cetak.":"Plate bisa dijadwalkan ulang melalui Riwayat.","Catat gagal")}>Gagal</button>
       </> : <>
         {canStart ? <button className="button primary" disabled={busy} onClick={()=>confirm("start","Mulai hitung waktu?","Konfirmasi saat printer sudah mulai mencetak. Timer ini hanya mencatat waktu di ERP.","Mulai timer")}><Play size={15}/>Mulai</button> :
           canPrioritize ? <button className="ph-link" disabled={busy} title="Dahulukan saat file siap" onClick={()=>send({action:"prioritize",target})}>Dahulukan</button> : <span className="ph-small">Terjadwal</span>}
@@ -62,7 +68,7 @@ function SlotRow({slot, position, now, open, send, busy, canStart, canPrioritize
   </div>;
 }
 
-function PrinterPanel({plan, later, staff, ...controls}: Controls & { plan: ReturnType<typeof schedule>; later: boolean; staff: boolean }) {
+function PrinterPanel({plan, later, staff, deadlines, ...controls}: Controls & { plan: ReturnType<typeof schedule>; later: boolean; staff: boolean; deadlines:Map<string,string> }) {
   const {printer,slots,active,free,canStart} = plan;
   const {open, now, busy} = controls;
   const waiting = slots.length - Number(!!active);
@@ -85,7 +91,7 @@ function PrinterPanel({plan, later, staff, ...controls}: Controls & { plan: Retu
         <button className="ph-icon" disabled={busy} aria-label={"Tambah cetakan ke "+printer.name} onClick={()=>open({kind:"plate",printerId:printer.id})}><Plus size={19}/></button>
       </div>
     </header>
-    {slots.map((slot,i)=>later && !slot.late ? null : <SlotRow {...controls} machine={printer.name} slot={slot} key={slot.job.id} position={i} canStart={canStart && i===0}
+    {slots.map((slot,i)=>later && !slot.late ? null : <SlotRow {...controls} machine={printer.name} due={deadlines.get(slot.job.items?.[0]??"")} slot={slot} key={slot.job.id} position={i} canStart={canStart && i===0}
       canPrioritize={i>0 && slots[i-1].job.started===null && release(slot.job)<=slots[i-1].start}/>)}
     {!slots.length && <div className="ph-idle"><span>Belum ada cetakan.</span><button className="ph-link" disabled={busy} onClick={()=>open({kind:"plate",printerId:printer.id})}>Tambah cetakan</button></div>}
   </section>;
@@ -95,7 +101,13 @@ function HubContent({board,staff,tab,changeTab,...controls}: Controls & {
   board:PrintData;staff:boolean;tab:number;changeTab:(i:number)=>void;
 }) {
   const {open,now,busy}=controls;
-  const plans=board.printers.map(p=>schedule(p,board.jobs,now));
+  const plans=board.printers.map(p=>schedule(p,board.jobs,now,board.school?.hours));
+  const deadlines=new Map<string,string>();
+  if(board.school){
+    const {hours,lessons,works}=board.school;
+    const dates=new Map(lessons.map(l=>[l.id,dueDate(l.delivery,hours)]));
+    for(const w of works) if(w.stage==="queued") deadlines.set(w.id,dates.get(w.lessonId)!);
+  }
   const running=plans.filter(p=>p.active).length;
   const late=plans.flatMap(p=>p.slots).filter(s=>s.late).length;
   const count=plans.length;
@@ -118,7 +130,7 @@ function HubContent({board,staff,tab,changeTab,...controls}: Controls & {
         <div className="ph-job"><h4>{j.project}</h4><strong>{j.students}</strong><p>{[j.printerName,j.session,j.coach].filter(Boolean).join(" · ")}</p></div>
         <div><span className={"ph-state "+(j.outcome==="complete"?"":"ph-amber")}>{labels[j.outcome]}</span><p>{clock(j.ended,now)} WIB · {j.closedBy}</p>
           {j.started!==null && <p>Aktual {Math.ceil((j.ended-j.started)/MINUTE)} menit</p>}</div>
-        {count>0 && <button className="ph-link" disabled={busy} onClick={()=>open({kind:"plate",job:j,copy:true})}><RotateCcw size={15}/>Cetak ulang</button>}
+        {j.items?<span className="ph-small">Proyek sekolah</span>:count>0 && <button className="ph-link" disabled={busy} onClick={()=>open({kind:"plate",job:j,copy:true})}><RotateCcw size={15}/>Cetak ulang</button>}
       </div>)}</div> : <div className="ph-empty"><History/><h2>Belum ada riwayat cetak</h2></div>}
     </> : !count ? <div className="ph-empty"><Printer size={34}/><h2>Daftarkan printer pertama</h2>
       <p>{staff?"Beri nama sesuai label mesin di center dan atur jeda antarplate.":"Minta admin menambahkan printer di center ini."}</p>
@@ -126,7 +138,7 @@ function HubContent({board,staff,tab,changeTab,...controls}: Controls & {
       tab===1 && late===0 ? <div className="ph-empty"><Check/><h2>Tidak ada cetakan setelah kelas</h2></div> : <>
         {tab===1 && <p className="ph-small">Termasuk plate yang masih berjalan saat kelas berakhir. Urutan tetap mengikuti antrean lengkap tiap printer.</p>}
         {plans.filter(p=>!tab || p.slots.some(s=>s.late)).map(plan=>
-          <PrinterPanel {...controls} key={plan.printer.id} staff={staff} plan={plan} later={tab===1}/>)}
+          <PrinterPanel {...controls} deadlines={deadlines} key={plan.printer.id} staff={staff} plan={plan} later={tab===1}/>)}
       </>}
     <p className="ph-help"><Timer size={16}/>Waktu dalam WIB. Coach memulai dan menutup timer secara manual. ERP tidak mengendalikan mesin.</p>
   </>;
@@ -138,6 +150,11 @@ export default function PrintingHub() {
   const [board,setBoard]=useState<PrintData|null>(null);
   const [now,setNow]=useState(0);
   const [tab,setTab]=useState(0);
+  const [page,setPage]=useState<Page>("home");
+  const [filter,setFilter]=useState("");
+  function go(next:Page,lesson="",after=false){
+    setPage(next);setFilter(lesson);setTab(after?1:0);
+  }
   const [editor,setEditor]=useState<Editor|null>(null);
   const [busy,setBusy]=useState(false);
   const [loading,setLoading]=useState(true);
@@ -209,7 +226,10 @@ export default function PrintingHub() {
       }
       pending.current={key:"",id:""};
       setEditor(null); setNotice(notices[cmd.action]);
-      if(cmd.action==="plate" || cmd.action==="printer") setTab(0);
+      if(cmd.action==="plate" || cmd.action==="printer" || cmd.action==="enqueue") go("queue");
+      if(cmd.action==="lesson" && page!=="calendar") go("calendar");
+      if(cmd.action==="work" && page!=="projects") go("projects",cmd.lessonId);
+      if(cmd.action==="advance" && cmd.to==="ready" && page==="qc") go("projects",filter);
       await load(selected);
     } catch(e) {
       setError(e instanceof Error ? e.message : "Periksa koneksi, lalu muat ulang antrean.");
@@ -220,22 +240,26 @@ export default function PrintingHub() {
   const hasPrinters=!!board?.printers.length;
   return <div className="ph">
     <div className="module-heading">
-      <div><h1>Printing Hub</h1><p>Atur waktu cetak per printer, selama dan setelah kelas.</p></div>
-      {board?.branch && hasPrinters && <div className="heading-actions">
+      <div><h1>Printing Hub</h1><p>Kelola proyek sekolah dan antrean cetak saat kelas maupun setelahnya.</p></div>
+      {board?.branch && (page==="queue" || page==="home") && hasPrinters && <div className="heading-actions">
         {staff && <button className="button secondary" onClick={()=>open({kind:"printer"})} disabled={busy}><Printer size={17}/>Tambah printer</button>}
         <button className="button primary" onClick={()=>open({kind:"plate"})} disabled={busy}><Plus size={18}/>Tambah cetakan</button>
       </div>}
     </div>
     {board?.branch && <div className="ph-toolbar">
       <label><MapPin size={17}/><select aria-label="Center" value={board.branch} disabled={busy || loading} onChange={e=>{
-        setTab(0);setNotice("");setBoard(null);setSelected(e.target.value);void load(e.target.value);
+        setTab(0);setFilter("");setNotice("");setBoard(null);setSelected(e.target.value);void load(e.target.value);
       }}>{board.centers.map(c=><option key={c.name} value={c.name}>{c.displayName || centerLabel(c.name)}</option>)}</select></label>
       <span>{new Date(now).toLocaleDateString("id-ID",{timeZone:"Asia/Jakarta",weekday:"long",day:"numeric",month:"short"})} · {clock(now,now)} WIB</span>
       <button className="ph-icon" disabled={loading || busy} onClick={()=>void load(selected)} aria-label="Muat ulang antrean"><RefreshCw className={loading ? "spin" : ""} size={16}/></button>
     </div>}
+    {board?.branch && <SchoolNav page={page} go={go}/>}
     {error && !editor && <div role="alert" className="ph-error"><CircleAlert size={18}/>{error}<button className="ph-link" onClick={()=>void load(selected)}>Muat ulang</button></div>}
     {notice && <div role="status" className="ph-toast"><Check size={16}/>{notice}</div>}
-    {board ? <HubContent board={board} now={now} staff={staff} open={open} send={send} busy={busy} tab={tab} changeTab={setTab}/> :
+    {board && board.branch && page!=="queue" ?
+      <SchoolPage key={board.branch+":"+page} board={board} now={now} page={page} open={open} send={send}
+        go={go} staff={staff} busy={busy} filter={filter} select={setFilter}/> :
+      board ? <HubContent board={board} now={now} staff={staff} open={open} send={send} busy={busy} tab={tab} changeTab={setTab}/> :
       loading ? <div className="ph-empty" role="status">Memuat antrean cetak…</div> : null}
     {editor && board && <PrintingDialog board={board} now={now} editor={editor} busy={busy} error={error} close={close} save={send}/>}
   </div>;

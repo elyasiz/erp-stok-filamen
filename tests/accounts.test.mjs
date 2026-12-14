@@ -747,3 +747,93 @@ test("Printing Hub reorders only waiting work and respects explicit after-class 
   act("start","later",now+30*MINUTE);
   assert.equal(board.jobs[0].started,now+30*MINUTE);
 });
+
+test("School production honors editable WIB windows and leaves regular classes open",()=>{
+  const {defaults,dueDate,nextOpening,dayOf}=load("printing-school");
+  const {fromWib,schedule}=load("printing");
+  const t=fromWib("2027-01-11T11:30"), h={...defaults,close:"17:00",pause:"12:00",resume:"13:00",holidays:["2027-01-15"]};
+  assert.equal(dueDate("2027-01-18",h),"2027-01-14");
+  assert.equal(nextOpening(t,60,h),fromWib("2027-01-11T13:00"));
+  assert.equal(nextOpening(t,30,h),t);
+  assert.equal(dayOf(nextOpening(fromWib("2027-01-14T16:15"),60,h)),"2027-01-18");
+  const printer={id:"P",gap:15,lastEnd:null};
+  const school={id:"school",printerId:"P",started:null,items:["M1"],minutes:45,ready:t,classEnd:t,afterClass:true};
+  const regular={...school,id:"regular",items:undefined,afterClass:false};
+  const {slots}=schedule(printer,[school,regular],t,h);
+  assert.equal(slots[0].job.id,"regular");
+  assert.equal(slots[1].start,fromWib("2027-01-11T13:00"));
+  assert.equal(schedule(printer,[school],t,h).canStart,false);
+});
+
+test("School ERP saves editable sessions, grouped plates, individual QC and handover through the branch API",async()=>{
+  const admin=(await owner()).user, coach=await addUser(admin);
+  const {saveCenter}=load("center-db"), {centerCommand}=load("center-input");
+  const id=()=>nodeCrypto.randomUUID(),branch="TEST SCHOOL",url="/api/v1/printing";
+  const center=(action,data={})=>saveCenter(centerCommand({id:id(),branch,action,...data},admin),admin);
+  await center("create");await center("assign",{userId:coach.id});
+  const api=load("src/app/api/v1/printing/route.ts"), {defaults}=load("printing-school");
+  const read=async()=>(await api.GET(request(url+"?branch="+encodeURIComponent(branch)))).json();
+  let rev=0;
+  async function post(action,data={},status=200){
+    const uid=id();
+    const response=await api.POST(request(url,"POST",{id:uid,branch,revision:rev,action,...data}));
+    assert.equal(response.status,status,(await response.json()).message);
+    if(status===200)rev++;
+    return uid;
+  }
+  await login(admin.email);
+  const printerId=await post("printer",{name:"P01",gap:0});
+  await post("hours",{hours:{...defaults,weekdays:[]}},400);
+  await post("hours",{hours:{...defaults,pause:"12:00",resume:"14:00"}},400);
+  const hours={...defaults,open:"00:00",close:"23:59",weekdays:[0,1,2,3,4,5,6]};
+  await post("hours",{hours});
+  await login(coach.email);
+  await post("hours",{hours},403);
+  const start=Date.parse("2025-01-06T09:00:00+07:00");
+  const lesson={start,end:start+3600000,school:"Sekolah A",group:"Sesi 1",coach:"Coach A",learners:3,onsite:1,delivery:"2025-01-13"};
+  const lessonId=await post("lesson",lesson);
+  await post("lesson",{...lesson,target:lessonId,delivery:"2025-01-14",replacement:true});
+  const work={student:"M01\nM02\nM03",title:"Token",lessonId,link:"",grams:10};
+  await post("work",{...work,link:"javascript:alert(1)"},400);
+  await post("work",work);
+  await post("removeLesson",{target:lessonId},400);
+  const data=await read();
+  assert.equal(data.school.lessons[0].delivery,"2025-01-14");
+  const [a,b,c]=data.school.works.map(w=>w.id);
+  await post("work",{...work,student:"M01",target:b},400);
+  await post("work",{...work,student:"Ben",target:b});
+  const move=(target,to,status)=>post("advance",{target,to},status);
+  await move(a,"qc");await move(a,"delivered",400);await move(b,"ready");await move(c,"ready");
+  const plate={items:[b,c],minutes:1,printerId,note:"",ready:start};
+  await post("enqueue",{...plate,minutes:1440},400);
+  const target=await post("enqueue",plate);
+  await post("enqueue",plate,400);
+  await post("removeWork",{target:b},400);
+  assert.equal((await read()).jobs[0].students,"Ben, M03");
+  await post("cancel",{target});
+  assert.equal((await read()).school.works[1].stage,"ready");
+  await assert.rejects(center("archive"),/CENTER_PRINTING/);
+  const {applyPrintAction}=load("printing-input");
+  const board=await read();
+  const job=id(), now=Date.parse("2025-01-07T09:00:00+07:00");
+  const apply=cmd=>applyPrintAction(board,cmd,job,coach,now);
+  apply({action:"enqueue",...plate});apply({action:"start",target:job});apply({action:"complete",target:job});
+  assert.ok(board.school.works.every(w=>w.stage==="qc"));
+  apply({action:"advance",target:b,to:"ready"});
+  assert.equal(board.school.works[1].failures,1);assert.equal(board.school.works[2].stage,"qc");
+  await move(a,"approved");await move(a,"handed");await move(a,"delivered");
+  const saved=await read();
+  assert.ok(saved.school.works[0].deliveredAt);
+  assert.equal(saved.revision,rev);
+});
+
+test("Incoming school plates get earlier school slots for nearer deadlines without moving active jobs",()=>{
+  const {insertSchoolPlate}=load("printing");
+  const school={lessons:[{id:"a",delivery:"2027-02-02"}],works:[{id:"A",lessonId:"a"}]};
+  const active={id:"running",items:["A"],started:1,printerId:"P"};
+  const waiting={...active,id:"waiting",started:null};
+  const early={...waiting,id:"early",items:["B"]};
+  const jobs=[active,waiting];
+  insertSchoolPlate(jobs,early,"2027-02-01",school);
+  assert.deepEqual(jobs.map(j=>j.id),["running","early","waiting"]);
+});
