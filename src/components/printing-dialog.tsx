@@ -8,13 +8,14 @@ import {SchoolFields, schoolTitles, submitSchool, type SchoolForm} from "./print
 import {fits, defaults} from "@/lib/printing-school";
 
 export type Editor =
+  | {kind:"quick";lesson:import("@/lib/printing-school").Lesson}
   | SchoolForm
   | { kind: "printer"; printer?: Machine }
   | { kind: "plate"; job?: Plate; copy?: boolean; printerId?: string }
   | { kind: "confirm"; command: Action; title: string; detail: string; label: string };
 
 type Props = {
-  editor: Editor; board: PrintData; now: number; busy: boolean; error: string;
+  editor: Exclude<Editor,{kind:"quick"}>; board: PrintData; now: number; busy: boolean; error: string;
   close: () => void; save: (cmd: Action) => void;
 };
 

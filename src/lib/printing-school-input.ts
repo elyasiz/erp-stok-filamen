@@ -32,6 +32,20 @@ export function schoolCommand(raw:Record<string,unknown>,actor:Actor):SchoolActi
   const action=raw.action;
   const target=raw.target===undefined?undefined:identifier(raw.target);
   switch(action){
+    case "quick":{
+      const marks=field(raw.marks,"daftar murid",999);
+      if(!/^[012]+$/.test(marks)||!Array.isArray(raw.times)||raw.times.length!==marks.length)
+        invalid("Periksa daftar murid.");
+      const folder=field(raw.folder,"tautan folder",600,0);
+      if(folder){
+        try{
+          const u=new URL(folder);
+          if(u.protocol!=="https:"||u.username||u.password)throw Error();
+        }catch{invalid("Gunakan tautan folder HTTPS yang valid.");}
+      }
+      const times=raw.times.map(t=>amount(t,0,"waktu siap",Date.UTC(2100,0)));
+      return {action,target:identifier(target),marks,folder,times};
+    }
     case "hours":
       if(!isStaff(actor)) throw new AccessoryError(403,"Hanya Owner atau Admin Stok yang dapat mengubah jam produksi.");
       return {action,hours:parseHours(raw.hours)};
@@ -84,6 +98,31 @@ export function applySchool(board:Board,cmd:SchoolAction,id:string,actor:Actor,n
   const school=board.school??=emptySchool();
   const {works,lessons}=school;
   const stamp={changed:now,by:actor.name};
+  if(cmd.action==="quick"){
+    const l=lessons.find(x=>x.id===cmd.target);
+    if(!l)invalid("Sesi tidak ditemukan.");
+    const roster=works.filter(w=>w.lessonId===l.id);
+    if(cmd.marks.length!==roster.length)invalid("Daftar murid berubah. Buka ulang sesi.");
+    roster.forEach((w,i)=>{
+      const mark=cmd.marks[i];
+      if(mark==="0")return;
+      if(w.stage!=="draft")invalid("Proyek sudah diproses. Periksa daftar terbaru.");
+      if(mark==="1"&&!cmd.folder&&!w.link)invalid("Lengkapi tautan folder untuk file yang dikirim ke Hub.");
+    });
+    if(!/[12]/.test(cmd.marks)&&cmd.folder===(l.folder??""))invalid("Pilih file siap atau perbarui folder.");
+    if(!cmd.folder && l.folder && roster.some(w=>!w.link && ["ready","queued"].includes(w.stage)))
+      invalid("Folder masih dibutuhkan oleh proyek Hub.");
+    roster.forEach((w,i)=>{
+      const mark=cmd.marks[i];
+      if(mark==="0")return;
+      w.local=mark==="2";
+      w.stage=w.local?"qc":"ready";
+      w.readyAt=Math.min(now,Math.max(now-86400000,cmd.times[i]||now));
+      Object.assign(w,stamp);
+    });
+    Object.assign(l,{folder:cmd.folder,submitted:now,submittedBy:actor.name});
+    return;
+  }
   if(cmd.action==="hours"){
     validateWindows(board,cmd.hours);
     school.hours=cmd.hours;
@@ -160,6 +199,8 @@ export function applySchool(board:Board,cmd:SchoolAction,id:string,actor:Actor,n
   if(cmd.to==="approved") delete work.handedAt;
   if(cmd.to==="delivered") work.deliveredAt=now;
   else delete work.deliveredAt;
+  if(cmd.to==="draft")delete work.readyAt;
+  if(work.stage==="draft"&&cmd.to==="ready")work.readyAt=now;
   Object.assign(work,stamp,{stage:cmd.to});
 }
 

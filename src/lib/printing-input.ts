@@ -49,7 +49,7 @@ export function applyPrintAction(board: Board, cmd: Action, id: string, actor: A
     validateWindows(board,board.school?.hours??defaults);
     return null;
   }
-  if(cmd.action==="work"||cmd.action==="removeWork"||cmd.action==="lesson"||cmd.action==="removeLesson"||
+  if(cmd.action==="quick"||cmd.action==="work"||cmd.action==="removeWork"||cmd.action==="lesson"||cmd.action==="removeLesson"||
     cmd.action==="advance"||cmd.action==="hours"||cmd.action==="enqueue"){
     applySchool(board,cmd,id,actor,now);
     return null;

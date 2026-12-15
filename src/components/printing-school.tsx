@@ -7,6 +7,7 @@ import {dateLabel, dayNames, dayOf, dueDate, emptySchool, periods, stages, total
 import type {Editor} from "./printing-dialog";
 
 const pages=[
+  ["today","Kelas Hari Ini",ClipboardList],
   ["home","Dashboard",LayoutDashboard],["calendar","Kalender Sekolah",CalendarDays],
   ["projects","Proyek Murid",GraduationCap],["queue","Antrean Printer",Printer],
   ["qc","QC & Serah Terima",ClipboardCheck],["reports","Laporan",FileChartColumn],
@@ -179,9 +180,9 @@ export default function SchoolPage(props:Props){
             <button className="ph-link" onClick={()=>go(qc?"projects":"qc",l.id)}>{qc?"Lihat proyek":"Buka QC"}<ChevronRight size={15}/></button></header>
             {items.map(w=><div className="ps-work" key={w.id}>
               <div><h4>{w.student}</h4><p>{w.title}{w.grams?" · "+w.grams+" g":""}</p>
-                {w.link && <a className="ph-link" target="_blank" rel="noreferrer" href={w.link}>File desain<ExternalLink size={13}/></a>}</div>
+                {(w.link||l.folder) && <a className="ph-link" target="_blank" rel="noreferrer" href={w.link||l.folder}>{w.link?"File desain":"Folder kelas"}<ExternalLink size={13}/></a>}</div>
               <div><span className={"ph-state "+(w.stage==="draft"||w.stage==="qc"?"ph-amber":w.stage==="queued"?"ph-violet":"")}>{stages[w.stage]}</span>
-                <small>{w.local?"Sekolah · ":activeQC(w)?"Hub · ":""}{w.failures?w.failures+" gagal · ":""}{w.by} · {clock(w.changed,now)}</small></div>
+                <small>{w.readyAt?"Siap "+clock(w.readyAt,now)+" · ":""}{w.local?"Sekolah · ":activeQC(w)?"Hub · ":""}{w.failures?w.failures+" gagal · ":""}{w.by} · {clock(w.changed,now)}</small></div>
               <WorkButtons {...props} w={w}/>
             </div>)}</section>;
         })}

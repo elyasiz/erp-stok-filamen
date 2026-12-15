@@ -9,7 +9,7 @@ export type LessonInput = {
   school:string; group:string; coach:string; start:number; end:number;
   delivery:string; learners:number; onsite:number; replacement:boolean;
 };
-export type Lesson = LessonInput & {id:string};
+export type Lesson = LessonInput & {id:string; folder?:string; submitted?:number; submittedBy?:string};
 export type WorkInput = {lessonId:string; student:string; title:string; link:string; grams:number};
 export const stages = {
   draft:"Menunggu file", ready:"Siap cetak", queued:"Di antrean", qc:"Perlu QC",
@@ -18,11 +18,13 @@ export const stages = {
 export type Stage = keyof typeof stages;
 export type Work = WorkInput & {
   id:string; stage:Stage; local:boolean; failures:number; changed:number; by:string;
-  handedAt?:number; deliveredAt?:number;
+  readyAt?:number; handedAt?:number; deliveredAt?:number;
 };
 export type School = {lessons:Lesson[]; works:Work[]; hours:Hours};
 export const emptySchool = ():School => ({lessons:[],works:[],hours:defaults});
+// Marks follow the session roster in the revision-checked board snapshot.
 export type SchoolAction = (
+  | {action:"quick";target:string;marks:string;folder:string;times:number[]}
   | {action:"hours"; hours:Hours}
   | ({action:"lesson";target?:string} & LessonInput)
   | ({action:"work";target?:string} & WorkInput)

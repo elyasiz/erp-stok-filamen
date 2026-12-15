@@ -1,5 +1,5 @@
 .ph {container:printing / inline-size;}
-.ph .ps-nav{display:grid;grid-template-columns:repeat(6,auto);gap:4px;background:#e8ebe5;padding:5px;border-radius:15px;margin-bottom:20px}
+.ph .ps-nav{display:grid;grid-template-columns:repeat(7,auto);gap:4px;background:#e8ebe5;padding:5px;border-radius:15px;margin-bottom:20px}
 .ps-nav button,.ps-stats button,.ps-machines button,.ps-head,.ps-flex,.ps-filter,.ps-tags,.ps-tags span{display:flex;align-items:center;gap:9px}
 .ps-nav button{min-height:43px;justify-content:center;border-radius:11px;font-size:.9rem;font-weight:650;color:#455264;padding:6px 8px}
 .ps-nav button:hover{background:#f7f8f6}
@@ -68,7 +68,7 @@
   .ps-work{grid-template-columns:1fr 1fr}
   .ph .ps-work .ph-controls{grid-column:1/-1;justify-content:flex-start}
 }
-@container printing (max-width:825px){
+@container printing (max-width:1000px){
   .ph .ps-nav{grid-template-columns:repeat(3,1fr)}
   .ph .ph-stats{grid-template-columns:1fr 1fr;row-gap:16px}
   .ps-stats button:nth-child(3),.ph-stats>div:nth-child(3){border-left:none}
@@ -99,3 +99,18 @@
   .ps-nav button svg{display:none}
   .ps-stats .ph-badge{display:none}
 }
+
+.ph .quick-count{display:grid;grid-template-columns:repeat(3,1fr);background:var(--ink);color:white;border-radius:13px;padding:12px 3px;text-align:center;font-size:.8rem}
+.quick-count b{display:block;font-size:1.4rem;color:var(--lime)}
+.quick-list{border:1px solid var(--line);border-radius:12px;overflow:auto;max-height:38dvh}
+.quick-list>div{display:grid;grid-template-columns:minmax(0,1fr) 23% 28%;align-items:center;padding:6px 10px;min-height:48px;font-size:.9rem;overflow-wrap:anywhere}
+.quick-list>div+div{border-top:1px solid var(--line)}
+.quick-list>div:first-child{position:sticky;top:0;background:#eef1f4;font-size:.79rem}
+.quick-list strong:not(:first-child){text-align:center}
+.quick-list small{display:block;color:#586377}
+.quick-list .quick-done{grid-column:2/4;text-align:center}
+.ph-modal .quick-list label{display:grid;place-items:center;min-height:40px;cursor:pointer}
+.quick-list input{width:21px;height:21px;accent-color:#23764c;cursor:pointer}
+.quick-review{display:grid;gap:14px;overflow-wrap:anywhere;font-size:.92rem}
+@container printing (min-width:1001px) and (max-width:1120px){.ps-nav button{font-size:.82rem;gap:4px;padding:5px}}
+@container printing (max-width:1000px){.ps-nav button:first-child{grid-column:span 2}}

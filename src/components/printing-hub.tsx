@@ -8,6 +8,7 @@ import { centerLabel } from "@/lib/center-data";
 import { clock, MINUTE, release, schedule, type Action, type PrintData, type Slot } from "@/lib/printing";
 import PrintingDialog, {type Editor} from "./printing-dialog";
 import {dateLabel, dayOf, dueDate} from "@/lib/printing-school";
+import {Today,QuickDialog} from "./printing-today";
 import SchoolPage,{SchoolNav,type Page} from "./printing-school";
 import "./printing.css";
 import "./printing-school.css";
@@ -15,7 +16,7 @@ import "./printing-school.css";
 const endpoint = "/api/v1/printing";
 const labels = { complete:"Selesai", cancel:"Dibatalkan", fail:"Gagal" };
 const notices: Record<Action["action"],string> = {
-  lesson:"Sesi sekolah tersimpan.", hours:"Jam produksi diperbarui.", work:"Proyek murid tersimpan.",
+  quick:"Rekap tersimpan. Status proyek sudah diperbarui.", lesson:"Sesi sekolah tersimpan.", hours:"Jam produksi diperbarui.", work:"Proyek murid tersimpan.",
   advance:"Status proyek diperbarui.", removeLesson:"Sesi dihapus.", removeWork:"Draf proyek dihapus.",
   enqueue:"Plate sekolah masuk antrean.", printer:"Printer tersimpan.", removePrinter:"Printer dihapus.", plate:"Antrean tersimpan.", prioritize:"Urutan diperbarui.",
   complete:"Hasil cetak dicatat di riwayat.", cancel:"Cetakan dibatalkan.", fail:"Cetakan gagal dicatat di riwayat.",
@@ -150,7 +151,7 @@ export default function PrintingHub() {
   const [board,setBoard]=useState<PrintData|null>(null);
   const [now,setNow]=useState(0);
   const [tab,setTab]=useState(0);
-  const [page,setPage]=useState<Page>("home");
+  const [page,setPage]=useState<Page>(staff?"home":"today");
   const [filter,setFilter]=useState("");
   function go(next:Page,lesson="",after=false){
     setPage(next);setFilter(lesson);setTab(after?1:0);
@@ -256,11 +257,13 @@ export default function PrintingHub() {
     {board?.branch && <SchoolNav page={page} go={go}/>}
     {error && !editor && <div role="alert" className="ph-error"><CircleAlert size={18}/>{error}<button className="ph-link" onClick={()=>void load(selected)}>Muat ulang</button></div>}
     {notice && <div role="status" className="ph-toast"><Check size={16}/>{notice}</div>}
-    {board && board.branch && page!=="queue" ?
+    {board?.branch && page==="today" ?
+      <Today board={board} now={now} name={user?.name??""} staff={staff} open={open} go={go} busy={busy}/> :
+      board && board.branch && page!=="queue" ?
       <SchoolPage key={board.branch+":"+page} board={board} now={now} page={page} open={open} send={send}
         go={go} staff={staff} busy={busy} filter={filter} select={setFilter}/> :
       board ? <HubContent board={board} now={now} staff={staff} open={open} send={send} busy={busy} tab={tab} changeTab={setTab}/> :
       loading ? <div className="ph-empty" role="status">Memuat antrean cetak…</div> : null}
-    {editor && board && <PrintingDialog board={board} now={now} editor={editor} busy={busy} error={error} close={close} save={send}/>}
+    {editor?.kind==="quick" && board ? <QuickDialog board={board} now={now} lesson={editor.lesson} busy={busy} error={error} close={close} save={send}/> : editor && editor.kind!=="quick" && board && <PrintingDialog board={board} now={now} editor={editor} busy={busy} error={error} close={close} save={send}/>}
   </div>;
 }

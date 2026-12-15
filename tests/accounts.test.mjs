@@ -837,3 +837,28 @@ test("Incoming school plates get earlier school slots for nearer deadlines witho
   insertSchoolPlate(jobs,early,"2027-02-01",school);
   assert.deepEqual(jobs.map(j=>j.id),["running","early","waiting"]);
 });
+
+test("Coach quick recap saves one folder, supports late files and never reprocesses queued projects",async()=>{
+ const admin=(await owner()).user, coach=await addUser(admin);
+ const {saveCenter}=load("center-db"),{centerCommand}=load("center-input");
+ const branch="QUICK TEST",id=()=>nodeCrypto.randomUUID();
+ const setup=(action,data={})=>saveCenter(centerCommand({id:id(),branch,action,...data},admin),admin);
+ await setup("create");await setup("assign",{userId:coach.id});
+ const {writePrinting,readPrinting}=load("printing-db");
+ const save=(revision,data)=>writePrinting(coach,{id:id(),branch,revision,...data});
+ const target=id(),start=Date.parse("2027-01-11T09:00+07:00");
+ await save(0,{id:target,action:"lesson",school:"School",group:"Class",coach:coach.name,start,end:start+3600000,delivery:"2027-01-18",learners:20,onsite:3});
+ await save(1,{action:"work",lessonId:target,student:Array.from({length:20},(_,i)=>"M"+i).join("\n"),title:"Token",grams:0,link:""});
+ const quick={action:"quick",target,marks:"222"+"1".repeat(16)+"0",folder:"https://drive.google.com/example",times:Array(20).fill(Date.now())};
+ await assert.rejects(save(2,{...quick,folder:""}),/tautan/);
+ await assert.rejects(save(2,{...quick,folder:"javascript:test"}),/HTTPS/);
+ await save(2,quick);
+ const s=(await readPrinting(coach,branch)).school;
+ assert.equal(s.works.filter(w=>w.stage==="ready").length,16);
+ assert.equal(s.works.filter(w=>w.stage==="qc"&&w.local).length,3);
+ assert.ok(s.works[0].readyAt);assert.equal(s.lessons[0].folder,quick.folder);
+ await assert.rejects(save(2,quick),/Antrean berubah/);
+ await assert.rejects(save(3,quick),/sudah diproses/);
+ await save(3,{...quick,marks:"0".repeat(19)+"1"});
+ assert.equal((await readPrinting(coach,branch)).school.works.filter(w=>w.stage==="ready").length,17);
+});
