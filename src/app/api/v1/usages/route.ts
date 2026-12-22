@@ -36,6 +36,7 @@ export async function POST(request: Request) {
     if (!borrower || borrower.status !== "ACTIVE") throw new AccessError(400, "Pilih pengambil dengan akun aktif.");
     const input = parseUsageInput({ ...body, userName: borrower.name });
     if (!input.activityName) throw new AccessError(400, "Isi nama kelas atau kegiatan.");
+    if (input.usageType === "CLASS" && !input.classType) throw new AccessError(400, "Pilih kelas Workshop atau Reguler. Muat ulang halaman jika pilihannya belum tampil.");
     return Response.json({ session: await createUsageSession({ ...input, borrowerUserId: borrower.id }, actor) }, { status: 201 });
   } catch (error) {
     return errorResponse(error);

@@ -3,6 +3,7 @@
 import { AlertCircle, Camera, CheckCircle2, Circle, ClipboardCheck, LoaderCircle, Scale, ScanBarcode, ShieldCheck } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { CameraBarcodeScanner } from "./receipt-view";
+import { classLabel } from "@/lib/usage-kind";
 
 type UsageResult = "SUCCESS" | "PARTIAL" | "FAILED" | "CANCELLED";
 type UsageSummary = {
@@ -10,6 +11,7 @@ type UsageSummary = {
   number: string;
   userName: string;
   usageType: "CLASS" | "NON_CLASS";
+  classType?: string | null;
   nonClassType: "TRIAL_PRINT" | "SAMPLE" | null;
   colors: string[];
 };
@@ -41,7 +43,7 @@ type UsageDetail = UsageSummary & {
 
 const resultLabels: Record<UsageResult, string> = { SUCCESS: "Berhasil", PARTIAL: "Sebagian", FAILED: "Gagal", CANCELLED: "Dibatalkan" };
 const grams = (value: number) => value.toLocaleString("id-ID", { maximumFractionDigits: 2 });
-const typeLabel = (session: UsageSummary) => session.usageType === "CLASS" ? "Kelas" : session.nonClassType === "SAMPLE" ? "Nonkelas · Sample" : "Nonkelas · Trial Print";
+const typeLabel = (session: UsageSummary) => session.usageType === "CLASS" ? classLabel(session.classType) : session.nonClassType === "SAMPLE" ? "Nonkelas · Sample" : "Nonkelas · Trial Print";
 const colorLabel = (session: UsageSummary) => `Warna: ${session.colors.length ? session.colors.join(", ") : "—"}`;
 
 async function getSessions(signal?: AbortSignal): Promise<UsageSummary[]> {

@@ -45,7 +45,7 @@ export async function centerDetail(branch:string,actor:Actor):Promise<CenterDeta
       union all select m.at,p.label,m.reason,m.delta::float8,m.balance::float8,'unit',m.actor_name,m.note
         from center_product_moves m join center_products p using(branch,item_key) where m.branch=${branch}
       union all select h.at,h.label,coalesce(a.action,'GRAM'),h.delta::float8,h.balance::float8,'g',coalesce(a.actor_name,'Sistem ERP'),coalesce(nullif(a.reason,''),a.activity,'')
-      from center_gram_history h left join lateral (select e.action,e.reason,e.actor_name,s.activity_name activity from audit_events e
+      from center_gram_history h left join lateral (select e.action,e.reason,e.actor_name,concat_ws(' · ',case s.class_type when 'WORKSHOP' then 'Workshop' when 'REGULAR' then 'Reguler' end,nullif(s.activity_name,'')) activity from audit_events e
         left join usage_sessions s on e.entity_type='usage' and s.id::text=e.entity_id
         where e.created_at=h.at and ((e.entity_type='inventory' and e.entity_id=h.item_id::text) or exists
           (select 1 from usage_session_items si where si.session_id=s.id and si.inventory_item_id=h.item_id)) limit 1) a on true where h.branch=${branch}

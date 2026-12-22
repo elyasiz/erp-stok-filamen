@@ -542,11 +542,28 @@ test("coach cannot access administration or costs; forged borrower and cross-ori
   assert.equal((await load("src/app/api/v1/inventory/route.ts").POST(request("/api/v1/inventory","POST",{}))).status,403);
   const read=await load("src/app/api/v1/inventory/route.ts").GET(request("/api/v1/inventory")); assert.equal((await read.json()).items[0].unitCost,null);
   const start=load("src/app/api/v1/usages/route.ts");
-  const input={borrowerUserId:root.user.id,userName:"Forged name",activityName:"Workshop",usageType:"CLASS",inventoryItemIds:[item.id]};
+  const input={borrowerUserId:root.user.id,userName:"Forged name",activityName:"Workshop",usageType:"CLASS",classType:"REGULAR",inventoryItemIds:[item.id]};
   assert.equal((await start.POST(request("/api/v1/usages","POST",input))).status,403);
   assert.equal((await start.POST(request("/api/v1/usages","POST",{...input,borrowerUserId:coach.id},{origin:"https://attacker.test"}))).status,403);
+  const unchosen=await start.POST(request("/api/v1/usages","POST",{...input,borrowerUserId:coach.id,classType:"LAINNYA"})); assert.equal(unchosen.status,400); assert.match((await unchosen.json()).message,/Workshop atau Reguler/);
   const good=await start.POST(request("/api/v1/usages","POST",{...input,borrowerUserId:coach.id})); assert.equal(good.status,201,JSON.stringify(await good.clone().json()));
-  const session=(await good.json()).session; assert.equal(session.userName,coach.name); assert.equal(session.createdByName,coach.name); assert.equal(session.borrowerUserId,coach.id);
+  const session=(await good.json()).session; assert.equal(session.userName,coach.name); assert.equal(session.createdByName,coach.name); assert.equal(session.borrowerUserId,coach.id); assert.equal(session.classType,"REGULAR");
+});
+test("filament usage keeps Workshop and Reguler apart in center history and reports", async()=> {
+  const root=await owner(), branch="CENTER KELAS FILAMEN", id=nodeCrypto.randomUUID;
+  const {saveCenter,centerDetail}=load("center-db"), {centerCommand}=load("center-input");
+  const post=(action,data={})=>saveCenter(centerCommand({id:id(),branch,action,...data},root.user),root.user);
+  await post("create");
+  for(const [classType,grams] of [["WORKSHOP",40],["REGULAR",25],[undefined,10]]) {
+    const item=await stock(root.user); await post("link",{code:item.code});
+    const session=await usage.createUsageSession(usage.parseUsageInput({userName:root.user.name,usageType:"CLASS",classType,activityName:"Sesi 1",inventoryItemIds:[item.id]}),root.user);
+    await usage.completeUsageSession(session.id,usage.parseUsageCompletionInput({result:"SUCCESS",notes:"",items:[{inventoryItemId:item.id,barcode:item.code,usedGrams:grams}]}),root.user);
+  }
+  assert.equal(usage.parseUsageInput({userName:"Nama",usageType:"NON_CLASS",nonClassType:"SAMPLE",classType:"WORKSHOP",inventoryItemIds:[id()]}).classType,null);
+  const used=(await centerDetail(branch,root.user)).history.filter(h=>h.reason==="USAGE_COMPLETED");
+  assert.deepEqual(Array.from(used,h=>[h.note,h.delta]).sort((a,b)=>a[1]-b[1]),[["Workshop · Sesi 1",-40],["Reguler · Sesi 1",-25],["Sesi 1",-10]]);
+  const reports=await load("reports-db").getReports();
+  assert.deepEqual(Array.from(reports.usages,u=>[u.category,u.totalUsedGrams]).sort((a,b)=>b[1]-a[1]),[["Kelas Workshop",40],["Kelas Reguler",25],["Kelas",10]]);
 });
 test("ownership applies to barcode lookup, detail, completion, and personal history",async()=> {
   const root=await owner(), coach=await addUser(root.user), other=await addUser(root.user,"other@gmail.com");
