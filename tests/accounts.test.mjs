@@ -56,6 +56,182 @@ async function addUser(owner, email="coach@tidigo.test",role="COACH") { const us
 async function login(email) { const result=await accounts.signInPassword(email,password); jar.set(auth.sessionCookie,result.token); return result; }
 async function stock(actor) { return inventory.createInventoryItem({code:`FLM-${nodeCrypto.randomUUID().slice(0,8).toUpperCase()}`,product:"PLA Basic",material:"PLA",color:"Black",packagingType:"WITH_SPOOL",remainingGrams:1000,status:"AVAILABLE",unitCost:125000,supplier:"Test supplier"},actor); }
 
+test("center stock reconciles a historical delivery once and protects counts during concurrent use", async () => {
+  const admin = (await owner()).user;
+  const coach = await addUser(admin), other = await addUser(admin,"other@tidigo.test");
+  const {saveCenter,centerDetail,centerDirectory}=load("center-db"), {centerCommand}=load("center-input");
+  const branch="CENTER TEST", id=()=>nodeCrypto.randomUUID();
+  const write=(action,data={},actor=admin)=>saveCenter(centerCommand({id:id(),branch,action,...data},actor),actor);
+  await write("create");
+  await write("assign",{userId:coach.id});
+  assert.equal((await centerDirectory(coach)).branches[0].name,branch);
+  await assert.rejects(centerDetail(branch,other),/CENTER_ACCESS/);
+  const doc={day:"2026-12-09",deliveryDay:"2026-12-08",accessories:[{label:"Part A",physical:12,delivery:8}],spools:[{brand:"Test",color:"Black",grams:250}]};
+  const manual = {id:id(), day:"2020-01-01", spools:doc.spools};
+  await write("filamentOpening",manual);
+  await write("filamentOpening",manual);
+  assert.equal((await centerDirectory(admin)).branches.find(b=>b.name===branch).grams,250);
+  assert.deepEqual((await centerDetail(branch,admin)).snapshot.accessories,[]);
+  await assert.rejects(write("snapshot",doc),/CENTER_SNAPSHOT_EXISTS/);
+  doc.day = manual.day;
+  doc.deliveryDay = manual.day;
+  await write("snapshot",doc);
+  let state=await centerDetail(branch,coach);
+  assert.equal(state.stock.length,0);
+  assert.equal(state.history[0].delta,null);
+  const commandId=id();
+  const opening={id:commandId,items:[{label:"Part A",quantity:12}]};
+  await write("opening",opening);
+  await write("opening",opening);
+  state=await centerDetail(branch,coach);
+  assert.equal(state.stock[0].quantity,12);
+  const countId=id();
+  await write("count",{id:countId,kind:"accessory",key:"part a",book:12,physical:11,note:"Hitung fisik"},coach);
+  await write("use",{label:"Part A",reason:"CLASS8",quantity:2,note:"Kelas Senin"},coach);
+  await assert.rejects(write("review",{countId,approve:true}),/ACCESSORY_STALE_COUNT/);
+  await write("review",{countId,approve:false});
+  const second=id();
+  await write("count",{id:second,kind:"accessory",key:"part a",book:10,physical:9,note:"Hitung ulang"},coach);
+  assert.throws(()=>centerCommand({id:id(),branch,action:"review",countId:second,approve:true},coach),/Admin Stok/);
+  const review={id:id(),countId:second,approve:true};
+  await write("review",review); await write("review",review);
+  const spool=await stock(admin);
+  await write("link",{code:spool.code,row:1});
+  const weigh=id();await write("count",{id:weigh,kind:"filament",key:spool.id,book:1000,physical:250,note:"Timbang spool"},coach);
+  await write("review",{countId:weigh,approve:true});
+  state=await centerDetail(branch,admin);
+  assert.equal(state.stock.find(s=>s.kind==="accessory").quantity,9);
+  assert.equal(state.stock.find(s=>s.kind==="filament").quantity,250);
+  assert.equal(state.history.find(s=>s.reason==="CENTER_STOCKTAKE").delta,-750);
+  assert.equal(state.linkedRows[0],1);
+  assert.equal((await centerDirectory(admin)).branches.find(b=>b.name===branch).grams,250);
+  assert.equal(state.counts.filter(c=>c.state==="APPROVED").length,2);
+});
+
+test("class needs share one stock between Workshop and Reguler without changing balances", async () => {
+  const session=await owner(), admin=session.user, branch="CENTER KEBUTUHAN", id=nodeCrypto.randomUUID;
+  const {saveCenter,centerDetail}=load("center-db"), {centerCommand}=load("center-input"), {classNeeds}=load("center-data");
+  const coach=await addUser(admin,"kebutuhan@tidigo.test");
+  const post=(action,data={},actor=admin)=>saveCenter(centerCommand({id:id(),branch,action,...data},actor),actor);
+  const read=async()=>Object.fromEntries(classNeeds(await centerDetail(branch,admin)).map(r=>[r.kind+":"+r.key,r]));
+  await post("create"); await post("assign",{userId:coach.id});
+  await post("manageItem",{mode:"add",kind:"accessory",label:"NFC",quantity:10});
+  for(const [label,quantity] of [["Elegoo",900],["Indocart",200]]) await post("manageItem",{mode:"add",kind:"manual",label,color:"Hitam",quantity});
+  let rows=await read();
+  assert.deepEqual([rows["accessory:nfc"].workshop,rows["accessory:nfc"].regular,rows["accessory:nfc"].status],[0,null,"UNSET"]);
+  assert.deepEqual([rows["filament:hitam"].stock,rows["filament:hitam"].workshop,rows["filament:hitam"].regular],[1100,0,0]);
+
+  assert.throws(()=>centerCommand({id:id(),branch,action:"need",kind:"accessory",label:"NFC",workshop:1,regular:null},coach),/Admin Stok/);
+  assert.throws(()=>centerCommand({id:id(),branch,action:"need",kind:"accessory",label:"NFC",workshop:null,regular:null},admin),/Pilih Workshop/);
+  assert.throws(()=>centerCommand({id:id(),branch,action:"need",kind:"accessory",label:"NFC",workshop:-1,regular:null},admin),/kebutuhan Workshop/);
+  await post("need",{kind:"accessory",label:"NFC",workshop:8,regular:5});
+  await post("need",{kind:"filament",label:"hitam",workshop:300,regular:500});
+  await post("need",{kind:"accessory",label:"Dowel",workshop:null,regular:20});
+  rows=await read();
+  assert.deepEqual([rows["accessory:nfc"].stock,rows["accessory:nfc"].short,rows["accessory:nfc"].status],[10,3,"SHORT"]);
+  assert.equal(rows["filament:hitam"].status,"ENOUGH");
+  assert.deepEqual([rows["accessory:dowel"].stock,rows["accessory:dowel"].status],[null,"UNLISTED"]);
+
+  await post("use",{label:"NFC",reason:"REGULAR",quantity:2,note:"Kelas Reguler Senin"},coach);
+  await post("use",{label:"NFC",reason:"CLASS8",quantity:1,note:"Workshop Rabu"},coach);
+  const detail=await centerDetail(branch,coach);
+  assert.deepEqual(Array.from(detail.history.filter(h=>h.delta<0),h=>[h.reason,h.delta]),[["CLASS8",-1],["REGULAR",-2]]);
+  assert.equal(detail.stock.find(s=>s.key==="nfc").quantity,7);
+
+  const edit=(mode,key,label,quantity,next)=>post("manageItem",{mode,kind:"accessory",key,oldLabel:label,oldQuantity:quantity,label:next,quantity});
+  await edit("edit","nfc","NFC",7,"Chip NFC");
+  rows=await read();
+  assert.equal(rows["accessory:nfc"],undefined);
+  assert.deepEqual([rows["accessory:chip nfc"].workshop,rows["accessory:chip nfc"].regular,rows["accessory:chip nfc"].short],[8,5,6]);
+  await edit("remove","chip nfc","Chip NFC",7);
+  await post("need",{kind:"accessory",label:"Dowel",remove:true});
+  assert.deepEqual(Object.keys(await read()),["filament:hitam"]);
+});
+
+test("center CRUD handles manual and registered filament, accessories and products", async () => {
+  const actor=(await owner()).user, branch="CRUD TEST";
+  const {centerCommand}=load("center-input"), {saveCenter,centerDetail,centerDirectory}=load("center-db");
+  const post=(action,values={})=>saveCenter(centerCommand({id:nodeCrypto.randomUUID(),branch,action,...values},actor),actor);
+  await post("create");
+  for(const kind of ["accessory","product","manual"]){
+    const cmd={kind,label:"Test item",color:"Pink",quantity:7};
+    await post("manageItem",{...cmd,mode:"add"});
+    const old={key:kind==="manual"?1:"test item",oldLabel:cmd.label,oldColor:cmd.color,oldQuantity:7};
+    await post("manageItem",{...cmd,...old,mode:"edit",label:"Updated",quantity:5});
+    await assert.rejects(post("manageItem",{...cmd,...old,mode:"remove"}),/CENTER_STALE/);
+    const updated=await centerDetail(branch,actor);
+    if(kind==="manual")assert.equal(updated.snapshot.spools[0].grams,5);
+    else assert.equal(updated.stock.find(s=>s.kind===kind&&s.label==="Updated").quantity,5);
+    await post("manageItem",{...cmd,...old,key:kind==="manual"?1:"updated",oldLabel:"Updated",oldQuantity:5,mode:"remove"});
+    assert.equal((await centerDetail(branch,actor)).stock.filter(s=>s.kind===kind).length,0);
+  }
+  const item=await stock(actor);
+  await post("link",{code:item.code});
+  let row=(await centerDetail(branch,actor)).stock.find(s=>s.kind==="filament");
+  await post("manageItem",{mode:"edit",kind:"filament",key:row.key,oldLabel:row.label,oldColor:row.color,
+    oldQuantity:row.quantity,label:"Updated PLA",color:"Red",quantity:333});
+  await post("manageItem",{mode:"remove",kind:"filament",key:row.key,oldLabel:"Updated PLA",oldColor:"Red",oldQuantity:333});
+  const summary=(await centerDirectory(actor)).branches.find(b=>b.name===branch);
+  assert.deepEqual([summary.grams,summary.unlinked,summary.units,summary.productItems],[0,0,0,0]);
+});
+
+test("center management moves open shipments on archive without posting a receipt", async () => {
+  const actor=(await owner()).user;
+  const {centerCommand}=load("center-input"), {saveCenter,centerDirectory,centerDetail}=load("center-db");
+  const {parseProcurement}=load("procurement-input"), {saveProcurement}=load("procurement-db");
+  const source="DUPLICATE CENTER", target="TARGET CENTER", uuid=()=>nodeCrypto.randomUUID();
+  const write=(branch,action,fields={})=>saveCenter(centerCommand({branch,action,id:uuid(),...fields},actor),actor);
+  await write(source,"create"); await write(target,"create");
+  await write(target,"rename",{label:"Center Utama"});
+  const requestId=uuid();
+  const order=(action,fields={})=>saveProcurement(parseProcurement({id:uuid(),requestId,action,note:"Kirim ke center",...fields},actor),actor);
+  await order("submit",{id:requestId,branch:source,label:"Produk A",category:"PRODUCT",quantity:3,neededOn:load("procurement-data").earliestProcurementDate()});
+  await order("approve"); await order("ship");
+  await assert.rejects(write(source,"archive"),/CENTER_PENDING/);
+  const id=uuid(); await write(source,"archive",{destination:target,id});
+  await write(source,"archive",{destination:target,id});
+  const directory=await centerDirectory(actor);
+  assert.equal(directory.branches.some(b=>b.name===source),false);
+  assert.equal(directory.branches.find(b=>b.name===target).displayName,"Center Utama");
+  const detail=await centerDetail(target,actor);
+  assert.equal(detail.shipping,1); assert.equal(detail.stock.length,0);
+  await order("receive",{quantity:3});
+  assert.equal((await centerDetail(target,actor)).stock[0].quantity,3);
+  await assert.rejects(write(target,"archive"),/CENTER_IN_USE/);
+});
+
+test("center products keep separate balances, reviewed counts and idempotent procurement receipts", async () => {
+  const admin=(await owner()).user, coach=await addUser(admin);
+  const {saveCenter,centerDetail,centerDirectory}=load("center-db"), {centerCommand}=load("center-input");
+  const branch="PRODUCT CENTER A", other="PRODUCT CENTER B", label="Training Kit", uuid=()=>nodeCrypto.randomUUID();
+  const post=(action, fields={}, actor=admin) => saveCenter(centerCommand({id:uuid(),branch,action,...fields},actor),actor);
+  const move=(reason,quantity,fields={},actor=admin)=>post("product",{label,reason,quantity,note:"Kegiatan center",...fields},actor);
+  await post("create"); await post("create",{branch:other}); await post("assign",{userId:coach.id});
+  const first=uuid();
+  await move("PRODUCT_OPEN",7,{id:first}); await move("PRODUCT_OPEN",7,{id:first});
+  await assert.rejects(move("PRODUCT_OPEN",3),/PRODUCT_ALREADY_OPEN/);
+  await assert.rejects(move("PRODUCT_OUT",8),/PRODUCT_SHORT/);
+  await assert.rejects(move("PRODUCT_OUT",1,{branch:other},coach),/CENTER_ACCESS/);
+  assert.throws(()=>move("PRODUCT_IN",3,{},coach),/Admin Stok/);
+  const count=uuid();
+  await post("count",{id:count,kind:"product",key:label,book:7,physical:4,note:"Hitung fisik"},coach);
+  await move("PRODUCT_OUT",2,{},coach);
+  await assert.rejects(post("review",{countId:count,approve:true}),/CENTER_STALE/);
+  const counted=uuid();
+  await post("count",{id:counted,kind:"product",key:label,book:5,physical:4,note:"Hitung ulang"},coach);
+  await post("review",{countId:counted,approve:true});
+  const requestId=uuid(), {saveProcurement}=load("procurement-db"), {parseProcurement}=load("procurement-input");
+  const proc=(action,fields={})=>saveProcurement(parseProcurement({id:uuid(),requestId,action,note:"Kirim ke center",...fields},admin),admin);
+  await proc("submit",{id:requestId,branch,label,category:"PRODUCT",quantity:4,neededOn:load("procurement-data").earliestProcurementDate()});
+  await proc("approve"); await proc("ship");
+  const receipt=uuid(); await proc("receive",{id:receipt,quantity:1}); await proc("receive",{id:receipt,quantity:1}); await proc("receive",{quantity:3});
+  const state=await centerDetail(branch,coach);
+  assert.equal(state.stock.length,1); assert.equal(state.stock[0].kind,"product"); assert.equal(state.stock[0].quantity,8);
+  assert.equal(state.history.length,5);
+  assert.equal((await centerDirectory(coach)).branches[0].productUnits,8);
+  assert.equal((await centerDetail(other,admin)).stock.length,0);
+});
+
 test("branch opening imports a workshop report once; only a confirmed movement explains a decrease", async () => {
   const admin = await owner();
   jar.set(auth.sessionCookie, admin.token);
@@ -502,4 +678,227 @@ test("simultaneous activation requests create exactly one Owner",async()=> {
   assert.equal(results.filter(result=>result.status==="fulfilled").length,1);
   assert.equal(results.filter(result=>result.status==="rejected" && /SETUP_CLOSED/.test(result.reason.message)).length,1);
   assert.equal((await accounts.listUsers()).length,1);
+});
+
+test("Printing Hub keeps ready plates in order, reserves gaps, and never auto-completes after class", () => {
+  const {schedule, MINUTE, fromWib, wibInput}=load("printing");
+  const now=fromWib("2026-12-14T23:45");
+  const printer={id:"A",name:"A",gap:3,lastEnd:null};
+  const plate=(id,fields={})=>({id,printerId:"A",ready:now,minutes:10,classEnd:now+15*MINUTE,afterClass:false,started:null,...fields});
+  const jobs=[plate(1,{afterClass:true}),plate(2),plate(3,{printerId:"B"})];
+  const plan=schedule(printer,jobs,now);
+  assert.equal(plan.slots.length,2);
+  assert.equal(plan.slots[0].job.id,2);
+  assert.equal(plan.slots[0].late,false);
+  assert.equal(wibInput(plan.slots[1].start),"2026-12-15T00:00");
+  assert.equal(plan.slots[1].late,true);
+  assert.equal(plan.canStart,true);
+  jobs[1].started=now;
+  const later=schedule(printer,jobs,now+25*MINUTE);
+  assert.equal(later.canStart,false);
+  assert.equal(later.active.id,2);
+  assert.equal(later.slots[0].late,true);
+  assert.equal(later.slots[1].start,now+28*MINUTE);
+  assert.equal(schedule({...printer,lastEnd:now},[plate(4)],now).canStart,false);
+});
+
+test("Printing Hub API enforces branch, role, server start, idempotency and history",async()=>{
+  const admin=(await owner()).user, coach=await addUser(admin), outsider=await addUser(admin,"other@tidigo.test");
+  const branch="PRINT CENTER", id=()=>nodeCrypto.randomUUID(), url="/api/v1/printing";
+  const {saveCenter}=load("center-db"), {centerCommand}=load("center-input");
+  const center=(action,data={})=>saveCenter(centerCommand({id:id(),branch,action,...data},admin),admin);
+  await center("create");
+  await center("assign",{userId:coach.id});
+  const api=load("src/app/api/v1/printing/route.ts");
+  const read=async()=>api.GET(request(url+"?branch="+encodeURIComponent(branch)));
+  const post=async(revision,action,body={},status=200)=>{
+    const r=await api.POST(request(url,"POST",{id:id(),branch,revision,action,...body}));
+    assert.equal(r.status,status,(await r.json()).message);
+  };
+  assert.equal((await read()).status,401);
+  await login(outsider.email);
+  assert.equal((await read()).status,403);
+  await post(0,"plate",{printerId:id(),students:"M",project:"P",minutes:10,afterClass:false,session:"",note:"",ready:Date.now(),classEnd:Date.now()},403);
+  await login(admin.email);
+  const a=id(), b=id(), first=id(), second=id();
+  await post(0,"printer",{id:a,name:"A1",gap:0});
+  await post(0,"printer",{id:a,name:"A1",gap:0});
+  await post(1,"printer",{name:"a1",gap:1},409);
+  await post(1,"printer",{id:b,name:"A2",gap:2});
+  await login(coach.email);
+  await post(2,"printer",{name:"A3",gap:2},403);
+  const entry={project:"My 3D Token",students:"M1, M2",session:"S2",note:"",printerId:a,minutes:12,
+    ready:Date.now()-60000,classEnd:Date.now()+60000,afterClass:false};
+  await post(2,"plate",{...entry,minutes:0},400);
+  await post(2,"plate",{...entry,printerId:id()},409);
+  await post(2,"plate",{...entry,id:first});
+  await post(2,"plate",{...entry,id:second},409);
+  await post(3,"plate",{...entry,id:second,afterClass:true});
+  await post(4,"start",{target:second},409);
+  await post(4,"start",{target:first});
+  await post(5,"start",{target:second},409);
+  await post(5,"cancel",{target:first},409);
+  await post(5,"extend",{target:first});
+  await post(6,"plate",{...entry,target:second,printerId:b});
+  await post(7,"start",{target:second});
+  const data=await (await read()).json();
+  assert.equal(data.jobs.length,2);
+  assert.equal(data.jobs[0].minutes,17);
+  assert.equal(data.jobs[0].coach,coach.name);
+  assert.ok(data.jobs.every(j=>j.started));
+  assert.equal(data.centers.length,1);
+  await login(admin.email);
+  await post(8,"removePrinter",{target:a},409);
+  await assert.rejects(center("archive"),/CENTER_PRINTING/);
+  await post(8,"complete",{target:first});
+  await post(9,"fail",{target:second});
+  await post(10,"removePrinter",{target:a});
+  const result=await (await read()).json();
+  assert.equal(result.jobs.length,0);
+  assert.equal(result.printers.length,1);
+  assert.equal(result.history.length,2);
+  assert.equal(result.history.find(h=>h.id===first).printerName,"A1");
+  assert.equal(result.history.find(h=>h.id===second).outcome,"fail");
+  assert.ok(result.printers[0].lastEnd);
+  assert.equal(result.revision,11);
+});
+
+test("Printing Hub reorders only waiting work and respects explicit after-class release", () => {
+  const {schedule, MINUTE}=load("printing");
+  const {applyPrintAction}=load("printing-input");
+  const actor={name:"Test",role:"COACH"}, now=Date.now();
+  const printer={id:"P",name:"A1",gap:2,lastEnd:null};
+  const board={printers:[printer],jobs:[]};
+  const add=(id,afterClass)=>applyPrintAction(board,{action:"plate",printerId:"P",project:id,
+    minutes:10,afterClass,classEnd:now+30*MINUTE,ready:now-5*MINUTE},id,actor,now);
+  const act=(action,target,at=now)=>applyPrintAction(board,{action,target},"cmd",actor,at);
+  const sequence=()=>schedule(printer,board.jobs,now).slots.map(s=>s.job.id).join(",");
+  add("one",false);add("two",false);add("later",true);
+  act("prioritize","two");
+  assert.equal(sequence(),"two,one,later");
+  act("start","two");
+  act("prioritize","later");
+  assert.equal(sequence(),"two,one,later");
+  assert.throws(()=>act("start","one"),/belum siap/);
+  act("complete","two",now+10*MINUTE);
+  assert.throws(()=>act("start","one",now+11*MINUTE),/belum siap/);
+  assert.equal(act("cancel","one",now+12*MINUTE).outcome,"cancel");
+  assert.throws(()=>act("start","later",now+29*MINUTE),/belum siap/);
+  act("start","later",now+30*MINUTE);
+  assert.equal(board.jobs[0].started,now+30*MINUTE);
+});
+
+test("School production honors editable WIB windows and leaves regular classes open",()=>{
+  const {defaults,dueDate,nextOpening,dayOf}=load("printing-school");
+  const {fromWib,schedule}=load("printing");
+  const t=fromWib("2027-01-11T11:30"), h={...defaults,close:"17:00",pause:"12:00",resume:"13:00",holidays:["2027-01-15"]};
+  assert.equal(dueDate("2027-01-18",h),"2027-01-14");
+  assert.equal(nextOpening(t,60,h),fromWib("2027-01-11T13:00"));
+  assert.equal(nextOpening(t,30,h),t);
+  assert.equal(dayOf(nextOpening(fromWib("2027-01-14T16:15"),60,h)),"2027-01-18");
+  const printer={id:"P",gap:15,lastEnd:null};
+  const school={id:"school",printerId:"P",started:null,items:["M1"],minutes:45,ready:t,classEnd:t,afterClass:true};
+  const regular={...school,id:"regular",items:undefined,afterClass:false};
+  const {slots}=schedule(printer,[school,regular],t,h);
+  assert.equal(slots[0].job.id,"regular");
+  assert.equal(slots[1].start,fromWib("2027-01-11T13:00"));
+  assert.equal(schedule(printer,[school],t,h).canStart,false);
+});
+
+test("School ERP saves editable sessions, grouped plates, individual QC and handover through the branch API",async()=>{
+  const admin=(await owner()).user, coach=await addUser(admin);
+  const {saveCenter}=load("center-db"), {centerCommand}=load("center-input");
+  const id=()=>nodeCrypto.randomUUID(),branch="TEST SCHOOL",url="/api/v1/printing";
+  const center=(action,data={})=>saveCenter(centerCommand({id:id(),branch,action,...data},admin),admin);
+  await center("create");await center("assign",{userId:coach.id});
+  const api=load("src/app/api/v1/printing/route.ts"), {defaults}=load("printing-school");
+  const read=async()=>(await api.GET(request(url+"?branch="+encodeURIComponent(branch)))).json();
+  let rev=0;
+  async function post(action,data={},status=200){
+    const uid=id();
+    const response=await api.POST(request(url,"POST",{id:uid,branch,revision:rev,action,...data}));
+    assert.equal(response.status,status,(await response.json()).message);
+    if(status===200)rev++;
+    return uid;
+  }
+  await login(admin.email);
+  const printerId=await post("printer",{name:"P01",gap:0});
+  await post("hours",{hours:{...defaults,weekdays:[]}},400);
+  await post("hours",{hours:{...defaults,pause:"12:00",resume:"14:00"}},400);
+  const hours={...defaults,open:"00:00",close:"23:59",weekdays:[0,1,2,3,4,5,6]};
+  await post("hours",{hours});
+  await login(coach.email);
+  await post("hours",{hours},403);
+  const start=Date.parse("2025-01-06T09:00:00+07:00");
+  const lesson={start,end:start+3600000,school:"Sekolah A",group:"Sesi 1",coach:"Coach A",learners:3,onsite:1,delivery:"2025-01-13"};
+  const lessonId=await post("lesson",lesson);
+  await post("lesson",{...lesson,target:lessonId,delivery:"2025-01-14",replacement:true});
+  const work={student:"M01\nM02\nM03",title:"Token",lessonId,link:"",grams:10};
+  await post("work",{...work,link:"javascript:alert(1)"},400);
+  await post("work",work);
+  await post("removeLesson",{target:lessonId},400);
+  const data=await read();
+  assert.equal(data.school.lessons[0].delivery,"2025-01-14");
+  const [a,b,c]=data.school.works.map(w=>w.id);
+  await post("work",{...work,student:"M01",target:b},400);
+  await post("work",{...work,student:"Ben",target:b});
+  const move=(target,to,status)=>post("advance",{target,to},status);
+  await move(a,"qc");await move(a,"delivered",400);await move(b,"ready");await move(c,"ready");
+  const plate={items:[b,c],minutes:1,printerId,note:"",ready:start};
+  await post("enqueue",{...plate,minutes:1440},400);
+  const target=await post("enqueue",plate);
+  await post("enqueue",plate,400);
+  await post("removeWork",{target:b},400);
+  assert.equal((await read()).jobs[0].students,"Ben, M03");
+  await post("cancel",{target});
+  assert.equal((await read()).school.works[1].stage,"ready");
+  await assert.rejects(center("archive"),/CENTER_PRINTING/);
+  const {applyPrintAction}=load("printing-input");
+  const board=await read();
+  const job=id(), now=Date.parse("2025-01-07T09:00:00+07:00");
+  const apply=cmd=>applyPrintAction(board,cmd,job,coach,now);
+  apply({action:"enqueue",...plate});apply({action:"start",target:job});apply({action:"complete",target:job});
+  assert.ok(board.school.works.every(w=>w.stage==="qc"));
+  apply({action:"advance",target:b,to:"ready"});
+  assert.equal(board.school.works[1].failures,1);assert.equal(board.school.works[2].stage,"qc");
+  await move(a,"approved");await move(a,"handed");await move(a,"delivered");
+  const saved=await read();
+  assert.ok(saved.school.works[0].deliveredAt);
+  assert.equal(saved.revision,rev);
+});
+
+test("Incoming school plates get earlier school slots for nearer deadlines without moving active jobs",()=>{
+  const {insertSchoolPlate}=load("printing");
+  const school={lessons:[{id:"a",delivery:"2027-02-02"}],works:[{id:"A",lessonId:"a"}]};
+  const active={id:"running",items:["A"],started:1,printerId:"P"};
+  const waiting={...active,id:"waiting",started:null};
+  const early={...waiting,id:"early",items:["B"]};
+  const jobs=[active,waiting];
+  insertSchoolPlate(jobs,early,"2027-02-01",school);
+  assert.deepEqual(jobs.map(j=>j.id),["running","early","waiting"]);
+});
+
+test("Coach quick recap saves one folder, supports late files and never reprocesses queued projects",async()=>{
+ const admin=(await owner()).user, coach=await addUser(admin);
+ const {saveCenter}=load("center-db"),{centerCommand}=load("center-input");
+ const branch="QUICK TEST",id=()=>nodeCrypto.randomUUID();
+ const setup=(action,data={})=>saveCenter(centerCommand({id:id(),branch,action,...data},admin),admin);
+ await setup("create");await setup("assign",{userId:coach.id});
+ const {writePrinting,readPrinting}=load("printing-db");
+ const save=(revision,data)=>writePrinting(coach,{id:id(),branch,revision,...data});
+ const target=id(),start=Date.parse("2027-01-11T09:00+07:00");
+ await save(0,{id:target,action:"lesson",school:"School",group:"Class",coach:coach.name,start,end:start+3600000,delivery:"2027-01-18",learners:20,onsite:3});
+ await save(1,{action:"work",lessonId:target,student:Array.from({length:20},(_,i)=>"M"+i).join("\n"),title:"Token",grams:0,link:""});
+ const quick={action:"quick",target,marks:"222"+"1".repeat(16)+"0",folder:"https://drive.google.com/example",times:Array(20).fill(Date.now())};
+ await assert.rejects(save(2,{...quick,folder:""}),/tautan/);
+ await assert.rejects(save(2,{...quick,folder:"javascript:test"}),/HTTPS/);
+ await save(2,quick);
+ const s=(await readPrinting(coach,branch)).school;
+ assert.equal(s.works.filter(w=>w.stage==="ready").length,16);
+ assert.equal(s.works.filter(w=>w.stage==="qc"&&w.local).length,3);
+ assert.ok(s.works[0].readyAt);assert.equal(s.lessons[0].folder,quick.folder);
+ await assert.rejects(save(2,quick),/Antrean berubah/);
+ await assert.rejects(save(3,quick),/sudah diproses/);
+ await save(3,{...quick,marks:"0".repeat(19)+"1"});
+ assert.equal((await readPrinting(coach,branch)).school.works.filter(w=>w.stage==="ready").length,17);
 });

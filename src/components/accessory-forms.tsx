@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
-import { initialCatalog, movementLabels, outgoing, readWhatsAppReport, type AccessoryState, type BranchReport, type Reason, type SupplyRequest } from "@/lib/accessory-data";
+import { initialCatalog, movementLabels, outgoing, usageGroups, readWhatsAppReport, type AccessoryState, type BranchReport, type Reason, type SupplyRequest } from "@/lib/accessory-data";
 import { ProcurementDateField } from "./procurement-date-field";
 
 export type SubmitAction = (fields: Record<string, unknown>) => Promise<void>;
@@ -85,7 +85,7 @@ export function MovementForm({ state, manager, selected, request, save, busy }: 
     note, expected: reason === "COUNT" ? current : null, requestId: request?.id ?? null }); }}>
     {request && <p className="acc-hint">Sisa pengajuan <strong>{limit} unit {request.label}</strong>. Isi jumlah yang benar-benar diterima.</p>}
     <label>Jenis transaksi<select value={reason} disabled={!!request} onChange={e => changeReason(e.target.value as typeof reason)}>
-      <optgroup label="Barang keluar">{outgoing.map(code => <option key={code} value={code}>{movementLabels[code]}</option>)}</optgroup>
+      {usageGroups.map(group => <optgroup key={group.label} label={`Barang keluar · ${group.label}`}>{group.reasons.map(code => <option key={code} value={code}>{movementLabels[code]}</option>)}</optgroup>)}
       {manager && <optgroup label="Pengelolaan stok"><option value="IN">Barang masuk</option><option value="COUNT">Koreksi stok opname</option></optgroup>}
     </select></label>
     <label>Barang dan varian{reason === "IN" ? <><input required readOnly={!!request} maxLength={90} list="acc-incoming-items" value={label} onChange={e => setLabel(e.target.value)} placeholder="Pilih barang, atau ketik varian baru" />

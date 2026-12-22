@@ -2,11 +2,16 @@ import type { ProcurementStatus } from "./procurement-data";
 
 export const movementLabels = {
   OPEN: "Saldo awal", IN: "Barang masuk", CLASS8: "Workshop 8 sesi",
-  CLASS12: "Workshop 1–2 sesi", SALE: "Penjualan tambahan", DEMO: "Sampel / demo",
+  CLASS12: "Workshop 1–2 sesi", REGULAR: "Kelas Reguler", SALE: "Penjualan tambahan", DEMO: "Sampel / demo",
   DAMAGE: "Rusak", LOSS: "Hilang", OTHER: "Pengeluaran lain", COUNT: "Koreksi stok opname",
 } as const;
 export type Reason = keyof typeof movementLabels;
-export const outgoing: Reason[] = ["CLASS8", "CLASS12", "SALE", "DEMO", "DAMAGE", "LOSS", "OTHER"];
+export const outgoing: Reason[] = ["CLASS8", "CLASS12", "REGULAR", "SALE", "DEMO", "DAMAGE", "LOSS", "OTHER"];
+export const usageGroups: { label: string; reasons: Reason[] }[] = [
+  { label: "Workshop", reasons: ["CLASS8", "CLASS12"] },
+  { label: "Reguler", reasons: ["REGULAR"] },
+  { label: "Lainnya", reasons: ["SALE", "DEMO", "DAMAGE", "LOSS", "OTHER"] },
+];
 export const initialCatalog = ["Ring besi · Pink", "Switch", "NFC", "Ring dari 3D Print", "Keychain +Rp5.000", "Tali Montessori"];
 
 export type BranchReport = { longCount: number | null; shortCount: number | null; note: string };

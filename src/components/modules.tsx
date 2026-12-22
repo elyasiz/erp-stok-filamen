@@ -32,6 +32,8 @@ import { AccountsView, ActivityView } from "./accounts-view";
 import UsageCorrectionsView from "./usage-corrections-view";
 import UsageWeighingsView from "./usage-weighings-view";
 import InventoryUsageInfo from "./inventory-usage-info";
+import CenterView from "./center-view";
+import PrintingHub from "./printing-hub";
 import AccessoriesView from "./accessories-view";
 import ProcurementView from "./procurement-view";
 import { isStaff } from "@/lib/account-types";
@@ -39,6 +41,8 @@ import { isStaff } from "@/lib/account-types";
 export type ViewId =
   | "dashboard"
   | "inventory"
+  | "center"
+  | "printing"
   | "accessories"
   | "procurement"
   | "receipt"
@@ -574,6 +578,8 @@ function SettingsView() {
 }
 
 export function ModuleView({ view, onNavigate, usageSessionId, reports }: { reports: ReportState; view: ViewId; onNavigate: NavigateView; usageSessionId: string | null }) {
+  if (view === "center") return <CenterView onNavigate={onNavigate} />;
+  if (view === "printing") return <PrintingHub />;
   if (view === "inventory") return <InventoryView />;
   if (view === "accessories") return <AccessoriesView />;
   if (view === "procurement") return <ProcurementView onOpenReceipts={() => onNavigate("receipt")} />;
