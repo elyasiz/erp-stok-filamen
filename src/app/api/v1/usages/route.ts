@@ -15,7 +15,7 @@ function errorResponse(error: unknown) {
 
 export async function GET(request: Request) {
   try {
-    const actor = await requireUser(request);
+    const actor = await requireUser(request, ["OWNER", "ADMIN"]);
     const barcode = new URL(request.url).searchParams.get("barcode");
     if (barcode !== null) {
       const session = await findActiveUsageByBarcode(barcode, actor);
@@ -29,10 +29,9 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const actor = await requireUser(request);
+    const actor = await requireUser(request, ["OWNER", "ADMIN"]);
     const body = await request.json();
-    if (actor.role === "COACH" && body.borrowerUserId && body.borrowerUserId !== actor.id) throw new AccessError(403, "Coach hanya dapat mengambil filamen untuk akun sendiri.");
-    const borrower = actor.role === "COACH" || !body.borrowerUserId || body.borrowerUserId === actor.id ? actor : await getUser(String(body.borrowerUserId));
+    const borrower = !body.borrowerUserId || body.borrowerUserId === actor.id ? actor : await getUser(String(body.borrowerUserId));
     if (!borrower || borrower.status !== "ACTIVE") throw new AccessError(400, "Pilih pengambil dengan akun aktif.");
     const input = parseUsageInput({ ...body, userName: borrower.name });
     if (!input.activityName) throw new AccessError(400, "Isi nama kelas atau kegiatan.");

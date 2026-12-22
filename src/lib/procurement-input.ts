@@ -4,7 +4,7 @@ import { categoryLabels, statusLabels, type Category, type ProcurementStatus } f
 
 export type ProcurementCommand =
   | { id: string; action: "submit"; branch: string; label: string; category: Category; quantity: number; unit: string; neededOn: string | null; note: string }
-  | { id: string; action: "approve" | "reject" | "ship" | "receive"; requestId: string; quantity: number | null; note: string };
+  | { id: string; action: "approve" | "reject" | "ship" | "receive"; requestId: string; quantity: number | null; note: string; spool?: { brand: string; color: string; grams: number } };
 
 export function parseProcurement(raw: Record<string, unknown>, actor: Actor): ProcurementCommand {
   const id = identifier(raw.id);
@@ -18,7 +18,13 @@ export function parseProcurement(raw: Record<string, unknown>, actor: Actor): Pr
   }
   if (action !== "approve" && action !== "reject" && action !== "ship" && action !== "receive") throw new AccessoryError(400, "Tindakan pengadaan tidak dikenal.");
   if (action !== "receive" && !isStaff(actor)) throw new AccessoryError(403, "Pengajuan diproses oleh Admin Stok atau Owner.");
-  return { id, action, requestId: identifier(raw.requestId), quantity: action === "receive" ? amount(raw.quantity, 1) : null,
+  let spool: { brand: string; color: string; grams: number } | undefined;
+  if (action === "receive" && raw.brand != null) {
+    const grams = raw.grams;
+    if (typeof grams !== "number" || !Number.isFinite(grams) || grams <= 0 || grams > 100000 || Math.abs(grams * 100 - Math.round(grams * 100)) > 0.000001) throw new AccessoryError(400, "Isi berat per gulungan lebih dari 0 gram.");
+    spool = { brand: field(raw.brand, "merek", 100), color: field(raw.color, "warna", 60), grams };
+  }
+  return { ...(spool && { spool }), id, action, requestId: identifier(raw.requestId), quantity: action === "receive" ? amount(raw.quantity, 1) : null,
     note: field(raw.note ?? "", action === "reject" ? "alasan penolakan" : "catatan", 500, action === "reject" ? 3 : 0) };
 }
 

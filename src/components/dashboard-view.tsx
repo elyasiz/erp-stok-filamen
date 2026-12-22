@@ -19,7 +19,7 @@ export default function DashboardView({ state, onNavigate }: { state: ReportStat
   ];
   return <>
     <div className="page-heading">
-      <div><span className="eyebrow">{new Intl.DateTimeFormat("id-ID", { timeZone: "Asia/Jakarta", weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(new Date(data.generatedAt)).toUpperCase()}</span><h1>Dashboard filamen</h1><p>Persediaan dan penggunaan dari data yang tersimpan.</p></div>
+      <div><span className="eyebrow">{new Intl.DateTimeFormat("id-ID", { timeZone: "Asia/Jakarta", weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(new Date(data.generatedAt)).toUpperCase()}</span><h1>Dashboard filamen</h1><p>Persediaan dan penggunaan dari data yang tersimpan. Data filamen di halaman ini khusus TIGOLAB.</p></div>
       <div className="heading-actions"><ReportRefresh state={state} /><button className="button secondary" onClick={() => onNavigate("receipt")}><ReceiptText size={17} /> Barang masuk</button><button className="button primary" onClick={() => onNavigate("usage-start")}><ScanLine size={18} /> Mulai penggunaan</button></div>
     </div>
     <section className="kpi-grid" aria-label="Ringkasan stok">{kpis.map(({ icon: Icon, ...kpi }) => <article className="kpi-card" key={kpi.label}><div className={`kpi-icon ${kpi.tone}`}><Icon size={21} /></div><span>{kpi.label}</span><div className="kpi-value-row"><strong>{kpi.value}</strong></div><small>{kpi.detail}</small></article>)}</section>
@@ -39,7 +39,7 @@ export default function DashboardView({ state, onNavigate }: { state: ReportStat
       <section className="panel attention-panel">
         <div className="panel-head"><div><h2>Perlu perhatian</h2><p>Stok di bawah 500 gram</p></div><span className="count-badge">{data.lowStock.length} unit</span></div>
         <div className="stock-list">{data.lowStock.slice(0, 4).map((item) => <button className="stock-item" key={item.id} onClick={() => onNavigate("inventory")}><Weight size={20} /><span className="stock-copy"><strong>{item.product}</strong><small>{item.code} · {item.material} · {item.color}</small></span><span className="gram"><strong>{formatNumber(item.remainingGrams)}</strong><small>gram</small></span></button>)}{!data.lowStock.length ? <p className="report-empty">Tidak ada unit dengan sisa di bawah 500 gram.</p> : null}</div>
-        <button className="panel-footer-link" onClick={() => onNavigate("inventory")}>Lihat stok filamen <ArrowUpRight size={15} /></button>
+        <button className="panel-footer-link" onClick={() => onNavigate("inventory")}>Lihat stok filamen TIGOLAB <ArrowUpRight size={15} /></button>
       </section>
       <section className="panel active-panel">
         <div className="panel-head"><div><h2>Penggunaan aktif</h2><p>{data.activeSessions.length} sesi · {data.activeSessions.reduce((sum, item) => sum + item.unitCount, 0)} unit dalam sesi aktif</p></div></div>

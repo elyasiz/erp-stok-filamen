@@ -19,7 +19,7 @@ function correctionError(error: unknown) {
 
 export async function GET(request: Request, context: RouteContext<"/api/v1/usages/[id]/corrections">) {
   try {
-    const actor = await requireUser(request);
+    const actor = await requireUser(request, ["OWNER", "ADMIN"]);
     const { id } = await context.params;
     if (!await getUsageSession(id, actor)) return Response.json({ message: "Sesi penggunaan tidak ditemukan." }, { status: 404 });
     return Response.json({ corrections: await listUsageCorrections(actor, id) });
@@ -28,7 +28,7 @@ export async function GET(request: Request, context: RouteContext<"/api/v1/usage
 
 export async function POST(request: Request, context: RouteContext<"/api/v1/usages/[id]/corrections">) {
   try {
-    const actor = await requireUser(request);
+    const actor = await requireUser(request, ["OWNER", "ADMIN"]);
     const { id } = await context.params;
     const correction = await createUsageCorrection(id, parseUsageCorrectionInput(await request.json()), actor);
     return Response.json({ correction }, { status: correction.status === "PENDING" ? 201 : 200 });

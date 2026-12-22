@@ -17,10 +17,10 @@ function errorResponse(error: unknown) {
 
 export async function GET(_request: Request, context: RouteContext<"/api/v1/inventory/[id]">) {
   try {
-    const actor = await requireUser(_request);
+    await requireUser(_request, ["OWNER", "ADMIN"]);
     const { id } = await context.params;
     const item = await getInventoryDetail(id);
-    return item ? Response.json({ item: actor.role === "COACH" ? { ...item, unitCost: null } : item }) : Response.json({ message: "Data filamen tidak ditemukan." }, { status: 404 });
+    return item ? Response.json({ item }) : Response.json({ message: "Data filamen tidak ditemukan." }, { status: 404 });
   } catch (error) {
     return errorResponse(error);
   }

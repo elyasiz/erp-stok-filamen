@@ -148,6 +148,94 @@ test("class needs share one stock between Workshop and Reguler without changing 
   assert.deepEqual(Object.keys(await read()),["filament:hitam"]);
 });
 
+test("weekly recap turns remaining stock into class usage once per center and week", async () => {
+  const {recapWeek,classNeeds}=load("center-data");
+  for(const [now,start] of [["2026-12-22T03:00:00Z","2026-12-14"],["2026-12-25T16:59:00Z","2026-12-14"],["2026-12-25T17:00:00Z","2026-12-21"],["2026-12-27T10:00:00Z","2026-12-21"],["2026-12-27T17:00:00Z","2026-12-21"]])
+    assert.equal(recapWeek(new Date(now)).start,start,now);
+  const admin=(await owner()).user, branch="CENTER REKAP", id=nodeCrypto.randomUUID;
+  const {saveCenter,centerDetail,centerDirectory}=load("center-db"), {centerCommand}=load("center-input");
+  const coach=await addUser(admin,"rekap@tidigo.test"), outsider=await addUser(admin,"luar@tidigo.test");
+  const post=(action,data={},actor=admin,key=id())=>saveCenter(centerCommand({id:key,branch,action,...data},actor),actor);
+  const read=()=>centerDetail(branch,admin), week=recapWeek().start;
+  await post("create"); await post("assign",{userId:coach.id});
+  for(const [label,quantity] of [["Switch",40],["Ring",17],["NFC",8],["Tali",4]]) await post("manageItem",{mode:"add",kind:"accessory",label,quantity});
+  await post("need",{kind:"accessory",label:"Ring",workshop:5,regular:5});
+  await post("low",{key:"nfc"},coach);
+  assert.deepEqual(Array.from((await read()).low,l=>l.key),["nfc"]);
+  assert.equal((await centerDirectory(admin)).branches.find(b=>b.name===branch).low,1);
+  await assert.rejects(post("low",{key:"tidak ada"},coach),/ACCESSORY_UNKNOWN_ITEM/);
+
+  const item=(key,book,physical,workshop,regular)=>({key,book,physical,workshop,regular});
+  const items=[item("switch",40,37,3,0),item("ring",17,12,3,2),item("nfc",8,8,0,0),item("tali",4,6,0,0)];
+  assert.throws(()=>centerCommand({id:id(),branch,action:"recap",week,items:[item("switch",40,37,1,1)]},coach),/Pembagian/);
+  assert.throws(()=>centerCommand({id:id(),branch,action:"recap",week:"2020-01-06",items},coach),/sudah berganti/);
+  assert.throws(()=>centerCommand({id:id(),branch,action:"recap",week,items:[items[0],items[0]]},coach),/dua kali/);
+  await assert.rejects(post("recap",{week,items},outsider),/CENTER_ACCESS/);
+  await assert.rejects(post("recap",{week,items:items.slice(1)},coach),/CENTER_RECAP_STALE/);
+  await assert.rejects(post("recap",{week,items:[item("switch",39,37,2,0),...items.slice(1)]},coach),/CENTER_RECAP_STALE/);
+  assert.equal((await read()).recap,null);
+  const key=id(); await post("recap",{week,items},coach,key); await post("recap",{week,items},coach,key);
+
+  const done=await read(), stock=Object.fromEntries(done.stock.map(s=>[s.key,s.quantity]));
+  assert.deepEqual(stock,{nfc:8,ring:12,switch:37,tali:4});
+  assert.deepEqual([done.recap.week,done.recap.actor],[week,coach.name]);
+  const used=Array.from(done.history.filter(h=>h.delta<0),h=>[h.label,h.reason,h.delta]).sort();
+  assert.deepEqual(used,[["Ring","REGULAR",-2],["Ring","WORKSHOP",-3],["Switch","WORKSHOP",-3]]);
+  assert.match(done.history.find(h=>h.delta<0).note,/^Rekap mingguan /);
+  assert.deepEqual(Array.from(done.counts,c=>[c.label,c.book,c.physical,c.state]),[["Tali",4,6,"PENDING"]]);
+  await post("review",{countId:done.counts[0].id,approve:true});
+  assert.equal((await read()).stock.find(s=>s.key==="tali").quantity,6);
+  await assert.rejects(post("recap",{week,items:[item("switch",37,37,0,0),item("ring",12,12,0,0),item("nfc",8,8,0,0),item("tali",6,6,0,0)]},admin),/CENTER_WEEK_DONE/);
+  assert.equal(classNeeds(done).find(n=>n.key==="ring").stock,12);
+  await post("low",{key:"nfc",active:false},coach);
+  assert.equal((await read()).low.length,0);
+  await post("low",{key:"tali"},coach);
+  await db.query("update accessory_balances set quantity=0 where branch=$1 and item_key='tali'",[branch]);
+  const added=id(); await db.query("insert into accessory_commands(id,branch,actor_id,actor_name,payload) values($1,$2,$3,'Admin','{\"kind\":\"move\"}')",[added,branch,admin.id]);
+  await db.query("select tidigo_accessory_post($1,$2,'Tali','IN',5,'Kiriman uji',null,null)",[added,branch]);
+  assert.equal((await read()).low.length,0,"kiriman menutup laporan hampir habis");
+});
+test("unlabelled spools are charged before use with their class", async () => {
+  const admin=(await owner()).user, branch="CENTER GULUNGAN", id=nodeCrypto.randomUUID;
+  const {saveCenter,centerDetail}=load("center-db"), {centerCommand}=load("center-input");
+  const coach=await addUser(admin,"gulungan@tidigo.test");
+  const post=(action,data={},actor=admin)=>saveCenter(centerCommand({id:id(),branch,action,...data},actor),actor);
+  await post("create"); await post("assign",{userId:coach.id});
+  await post("filamentOpening",{day:"2026-12-09",spools:[{brand:"Elegoo",color:"Hitam",grams:900},{brand:"Elegoo",color:"Biru",grams:100.5}]});
+  const use=(row,color,book,grams,purpose)=>({row,brand:"Elegoo",color,book,grams,purpose,note:"Sesi 4"});
+  await post("spool",use(1,"Hitam",900,40.25,"WORKSHOP"),coach);
+  await post("spool",use(1,"Hitam",859.75,9.75,"REGULAR"),coach);
+  await post("spool",use(2,"Biru",100.5,100.5,"NON_CLASS"),coach);
+  await assert.rejects(post("spool",use(1,"Hitam",900,10,"REGULAR"),coach),/CENTER_STALE/);
+  await assert.rejects(post("spool",use(9,"Hitam",900,10,"REGULAR"),coach),/CENTER_STALE/);
+  assert.throws(()=>centerCommand({id:id(),branch,action:"spool",...use(1,"Hitam",850,851,"REGULAR")},coach),/melebihi/);
+  assert.throws(()=>centerCommand({id:id(),branch,action:"spool",...use(1,"Hitam",850,5,"LAIN")},coach),/Workshop, Reguler/);
+  const code=(await stock(admin)).code; await post("link",{code,row:2});
+  await assert.rejects(post("spool",use(2,"Biru",10,1,"REGULAR"),coach),/CENTER_STALE/);
+  const detail=await centerDetail(branch,coach);
+  assert.deepEqual(Array.from(detail.snapshot.spools,s=>s.grams),[850,0]);
+  assert.deepEqual(Array.from(detail.history.filter(h=>h.reason==="SPOOL_USED"),h=>[h.note,h.delta,h.balance]).sort((a,b)=>b[2]-a[2]),
+    [["Workshop · Sesi 4",-40.25,859.75],["Reguler · Sesi 4",-9.75,850],["Nonkelas · Sesi 4",-100.5,0]]);
+});
+test("received filament becomes center spools and stays out of TIGOLAB stock", async () => {
+  const admin=(await owner()).user, branch="CENTER TERIMA", id=nodeCrypto.randomUUID;
+  const {parseProcurement}=load("procurement-input"), {saveProcurement}=load("procurement-db"), {centerDetail,saveCenter}=load("center-db"), {centerCommand}=load("center-input");
+  const proc=(action,data,key=id())=>saveProcurement(parseProcurement({id:key,action,...data},admin),admin);
+  const requestId=id(), before=(await db.query("select count(*)::int n from inventory_items")).rows[0].n;
+  await proc("submit",{branch,label:"PLA Merah",category:"FILAMENT",unit:"spool",quantity:3,note:"Kelas uji",neededOn:load("procurement-data").earliestProcurementDate()},requestId);
+  await proc("approve",{requestId}); await proc("ship",{requestId});
+  await assert.rejects(proc("receive",{requestId,quantity:1}),/merek, warna/);
+  assert.throws(()=>parseProcurement({id:id(),action:"receive",requestId,quantity:1,brand:"Elegoo",color:"Merah",grams:0},admin),/berat per gulungan/);
+  const spool={brand:"Elegoo",color:"Merah",grams:1000}, key=id();
+  await proc("receive",{requestId,quantity:2,...spool},key); await proc("receive",{requestId,quantity:2,...spool},key);
+  await proc("receive",{requestId,quantity:1,brand:"Indocart",color:"Merah",grams:750.5});
+  await assert.rejects(proc("receive",{requestId,quantity:1,...spool}),/sudah berubah/);
+  await saveCenter(centerCommand({id:id(),branch,action:"spool",row:2,...spool,book:1000,grams:100,purpose:"REGULAR",note:"Sesi 1"},admin),admin);
+  const detail=await centerDetail(branch,admin);
+  assert.deepEqual(Array.from(detail.snapshot.spools,s=>[s.brand,s.color,s.grams]),[["Elegoo","Merah",1000],["Elegoo","Merah",900],["Indocart","Merah",750.5]]);
+  assert.deepEqual(Array.from(detail.history.filter(h=>h.reason==="SPOOL_RECEIVED"),h=>[h.label,h.delta]).sort(),[["Gulungan 1 · Elegoo Merah",1000],["Gulungan 2 · Elegoo Merah",1000],["Gulungan 3 · Indocart Merah",750.5]]);
+  assert.equal((await db.query("select count(*)::int n from inventory_items")).rows[0].n,before);
+});
 test("center CRUD handles manual and registered filament, accessories and products", async () => {
   const actor=(await owner()).user, branch="CRUD TEST";
   const {centerCommand}=load("center-input"), {saveCenter,centerDetail,centerDirectory}=load("center-db");
@@ -536,18 +624,23 @@ test("all data routes reject anonymous requests before reading or changing stock
     for(const method of methods) assert.equal((await route[method](request(`/api/v1/${file.replace('[id]',id)}`,method,method==="GET"?undefined:{}),context(id))).status,401,`${method} ${file}`);
   }
 });
-test("coach cannot access administration or costs; forged borrower and cross-origin writes fail",async()=> {
+test("only Owner and Admin can reach TIGOLAB; coach reads and writes are refused",async()=> {
   const root=await owner(); const coach=await addUser(root.user); const item=await stock(root.user); await login(coach.email);
   for(const file of ["reports","receipts","users","activity","usage-corrections","usage-weighings"]) assert.equal((await load(`src/app/api/v1/${file}/route.ts`).GET(request(`/api/v1/${file}`))).status,403,file);
   assert.equal((await load("src/app/api/v1/inventory/route.ts").POST(request("/api/v1/inventory","POST",{}))).status,403);
-  const read=await load("src/app/api/v1/inventory/route.ts").GET(request("/api/v1/inventory")); assert.equal((await read.json()).items[0].unitCost,null);
-  const start=load("src/app/api/v1/usages/route.ts");
-  const input={borrowerUserId:root.user.id,userName:"Forged name",activityName:"Workshop",usageType:"CLASS",classType:"REGULAR",inventoryItemIds:[item.id]};
+  const start=load("src/app/api/v1/usages/route.ts"), unit=context(item.id);
+  const blocked=async()=>{
+    for(const [file,path] of [["inventory","inventory"],["usages","usages"],["usages",`usages?barcode=${item.code}`],["my-usage","my-usage"]]) assert.equal((await load(`src/app/api/v1/${file}/route.ts`).GET(request(`/api/v1/${path}`))).status,403,path);
+    for(const [file,method] of [["inventory/[id]","GET"],["inventory/[id]","PATCH"],["inventory/[id]","DELETE"],["usages/[id]","GET"],["usages/[id]/complete","POST"],["usages/[id]/corrections","GET"],["usages/[id]/corrections","POST"]]) assert.equal((await load(`src/app/api/v1/${file}/route.ts`)[method](request("/api/v1/unit",method,method==="GET"?undefined:{}),unit)).status,403,`${method} ${file}`);
+  };
+  await blocked();
+  const input={borrowerUserId:coach.id,userName:"Forged name",activityName:"Workshop",usageType:"CLASS",classType:"REGULAR",inventoryItemIds:[item.id]};
   assert.equal((await start.POST(request("/api/v1/usages","POST",input))).status,403);
-  assert.equal((await start.POST(request("/api/v1/usages","POST",{...input,borrowerUserId:coach.id},{origin:"https://attacker.test"}))).status,403);
-  const unchosen=await start.POST(request("/api/v1/usages","POST",{...input,borrowerUserId:coach.id,classType:"LAINNYA"})); assert.equal(unchosen.status,400); assert.match((await unchosen.json()).message,/Workshop atau Reguler/);
-  const good=await start.POST(request("/api/v1/usages","POST",{...input,borrowerUserId:coach.id})); assert.equal(good.status,201,JSON.stringify(await good.clone().json()));
-  const session=(await good.json()).session; assert.equal(session.userName,coach.name); assert.equal(session.createdByName,coach.name); assert.equal(session.borrowerUserId,coach.id); assert.equal(session.classType,"REGULAR");
+  const admin=await addUser(root.user,"admin@tidigo.test","ADMIN"); await login(admin.email);
+  assert.equal((await start.POST(request("/api/v1/usages","POST",input,{origin:"https://attacker.test"}))).status,403);
+  const unchosen=await start.POST(request("/api/v1/usages","POST",{...input,classType:"LAINNYA"})); assert.equal(unchosen.status,400); assert.match((await unchosen.json()).message,/Workshop atau Reguler/);
+  const good=await start.POST(request("/api/v1/usages","POST",input)); assert.equal(good.status,201,JSON.stringify(await good.clone().json()));
+  const session=(await good.json()).session; assert.equal(session.userName,coach.name); assert.equal(session.createdByName,admin.name); assert.equal(session.borrowerUserId,coach.id); assert.equal(session.classType,"REGULAR");
 });
 test("filament usage keeps Workshop and Reguler apart in center history and reports", async()=> {
   const root=await owner(), branch="CENTER KELAS FILAMEN", id=nodeCrypto.randomUUID;
@@ -581,7 +674,7 @@ test("ownership applies to barcode lookup, detail, completion, and personal hist
   await assert.rejects(usage.completeUsageSession(session.id,input,coach),/USAGE_ALREADY_COMPLETED/);
   const events=await load("audit-db").listAuditEvents(); assert.ok(events.some(event=>event.action==="USAGE_STARTED" && event.actorName===root.user.name)); assert.ok(events.some(event=>event.action==="USAGE_COMPLETED" && event.actorName===coach.name));
 });
-test("inventory detail identifies the active borrower without exposing another coach's full session", async () => {
+test("inventory detail identifies the active borrower for Owner and Admin only", async () => {
   const root = await owner(), borrower = await addUser(root.user, "borrower@tidigo.test"), other = await addUser(root.user, "other@tidigo.test"), admin = await addUser(root.user, "admin@tidigo.test", "ADMIN");
   const item = await stock(root.user), secondItem = await stock(root.user), unused = await stock(root.user);
   const route = load("src/app/api/v1/inventory/[id]/route.ts");
@@ -594,17 +687,19 @@ test("inventory detail identifies the active borrower without exposing another c
   assert.equal((await read(item.id)).activeUsage, null);
   const session = await usage.createUsageSession({ ...usage.parseUsageInput({ userName: borrower.name, usageType: "CLASS", activityName: "Kelas robotika", inventoryItemIds: [item.id, secondItem.id] }), borrowerUserId: borrower.id }, root.user);
   const expected = { number: session.number, userName: borrower.name, activityName: "Kelas robotika", startedAt: session.startedAt };
-  for (const actor of [root.user, admin, other]) {
+  for (const actor of [root.user, admin]) {
     await login(actor.email);
     const detail = await read(item.id);
     assert.deepEqual(detail.activeUsage, expected);
     assert.notEqual(detail.activeUsage.userName, root.user.name);
-    assert.equal(detail.unitCost, actor.role === "COACH" ? null : item.unitCost);
+    assert.equal(detail.unitCost, item.unitCost);
     assert.deepEqual((await read(secondItem.id)).activeUsage, expected);
     assert.equal((await read(unused.id)).activeUsage, null);
   }
-  const privateDetail = await load("src/app/api/v1/usages/[id]/route.ts").GET(request(`/api/v1/usages/${session.id}`), context(session.id));
-  assert.equal(privateDetail.status, 404);
+  await login(borrower.email);
+  assert.equal((await route.GET(request(`/api/v1/inventory/${item.id}`), context(item.id))).status, 403);
+  assert.equal((await load("src/app/api/v1/usages/[id]/route.ts").GET(request(`/api/v1/usages/${session.id}`), context(session.id))).status, 403);
+  await login(admin.email);
   await usage.completeUsageSession(session.id, usage.parseUsageCompletionInput({ result: "SUCCESS", notes: "", items: [item, secondItem].map(unit => ({ inventoryItemId: unit.id, barcode: unit.code, usedGrams: 10 })) }), borrower);
   assert.equal((await read(item.id)).activeUsage, null);
   assert.equal((await read(secondItem.id)).activeUsage, null);

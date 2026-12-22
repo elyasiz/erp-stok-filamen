@@ -71,7 +71,7 @@ export default function UsageWeighingsView() {
   };
 
   return <div className="accounts-view usage-weighings-view">
-    <div className="module-heading"><div><span className="eyebrow">PENGAWASAN</span><h1>Verifikasi gram</h1><p>Timbang unit dari print gagal sebelum filamen digunakan kembali.</p></div><button className="button secondary" onClick={() => void load()} disabled={loading}><RefreshCw className={loading ? "spin" : ""} size={17} /> Muat ulang</button></div>
+    <div className="module-heading"><div><span className="eyebrow">TIGOLAB</span><h1>Verifikasi gram</h1><p>Timbang unit dari print gagal sebelum filamen digunakan kembali.</p></div><button className="button secondary" onClick={() => void load()} disabled={loading}><RefreshCw className={loading ? "spin" : ""} size={17} /> Muat ulang</button></div>
     <section className="module-stats"><article><span>Perlu ditimbang</span><strong>{loading ? "—" : tasks.length}</strong><small>Sesi gagal dengan gram sementara</small></article><article><span>Unit tertahan</span><strong>{loading ? "—" : tasks.reduce((sum, task) => sum + task.items.length, 0)}</strong><small>Tidak dapat dipakai sebelum verifikasi</small></article></section>
     {notice ? <div className="info-strip" role="status"><CheckCircle2 size={17} />{notice}</div> : null}
     {error ? <div className="inventory-form-error" role="alert"><AlertCircle size={17} />{error}</div> : null}

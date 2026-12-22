@@ -52,7 +52,7 @@ function RequestForm({ centers, center, fixed, item, busy, onClose, save }: { fi
   </section>;
 }
 
-function RequestDetail({ row, manager, busy, save, onOpenReceipts }: { row: ProcurementRow; manager: boolean; busy: boolean; save: Save; onOpenReceipts: () => void }) {
+function RequestDetail({ row, manager, busy, save }: { row: ProcurementRow; manager: boolean; busy: boolean; save: Save }) {
   const [action, setAction] = useState<NextAction | null>(null);
   const remaining = row.quantity - row.received;
   const available: NextAction[] = [];
@@ -63,7 +63,8 @@ function RequestDetail({ row, manager, busy, save, onOpenReceipts }: { row: Proc
     event.preventDefault();
     if (!action) return;
     const form = new FormData(event.currentTarget);
-    void save({ action, requestId: row.id, note: String(form.get("note") || ""), ...(action === "receive" ? { quantity: Number(form.get("quantity")) } : {}) });
+    void save({ action, requestId: row.id, note: String(form.get("note") || ""), ...(action === "receive" ? { quantity: Number(form.get("quantity")) } : {}),
+      ...(action === "receive" && row.category === "FILAMENT" ? { brand: String(form.get("brand")), color: String(form.get("color")), grams: Number(form.get("grams")) } : {}) });
   }
   return <div className="proc-detail">
     <div className="proc-facts"><div><span>Alasan kebutuhan</span><p>{row.note}</p></div>
@@ -72,15 +73,16 @@ function RequestDetail({ row, manager, busy, save, onOpenReceipts }: { row: Proc
     <section className="proc-timeline"><h3>Riwayat pengajuan</h3><ol>{row.history.map((event, i) =>
       <li key={i}><strong>{actionLabels[event.action]}{event.quantity != null && ` · ${number.format(event.quantity)} ${row.unit}`}</strong>
         <span>{event.actor} · {formatDate(event.at)} WIB</span>{event.note && event.action !== "submit" && <p>{event.note}</p>}</li>)}</ol></section>
-    {manager && row.category === "FILAMENT" && row.received > 0 && <div className="proc-handoff"><span>Registrasi barcode per unit filamen dilakukan di Barang masuk.</span>
-      <button type="button" className="acc-text" onClick={onOpenReceipts}>Buka Barang masuk</button></div>}
     {row.needsOpening && canReceive(row.status) && <div className="proc-handoff">
       {manager ? <span>Sebelum penerimaan pertama, buka <a className="acc-text" href="#stok-aksesori">Stok aksesori</a>, pilih {row.branch}, lalu isi saldo awal.</span> :
         <span>Minta Admin Stok atau Owner mengisi saldo awal aksesori {row.branch} sebelum mengonfirmasi penerimaan.</span>}</div>}
     {action ? <form onSubmit={submit}><fieldset disabled={busy} className="acc-form proc-action">
       <h3>{buttons[action]} · {row.number}</h3>
       {action === "receive" && <label>Jumlah yang tiba ({row.unit})<input autoFocus required name="quantity" type="number" min="1" max={remaining} step="1" defaultValue={remaining} />
-        <small>Sisa pengajuan {number.format(remaining)} {row.unit}.{row.category === "ACCESSORY" ? " Jumlah yang dicatat akan menambah stok aksesori center." : row.category === "PRODUCT" ? " Penerimaan ini akan menambah Stok Produk TIDIGO di center." : ""}</small></label>}
+        <small>Sisa pengajuan {number.format(remaining)} {row.unit}.{row.category === "ACCESSORY" ? " Jumlah yang dicatat akan menambah stok aksesori center." : row.category === "PRODUCT" ? " Penerimaan ini akan menambah Stok Produk TIDIGO di center." : row.category === "FILAMENT" ? " Isi jumlah gulungan. Tiap gulungan langsung masuk Stok Filamen center." : ""}</small></label>}
+      {action === "receive" && row.category === "FILAMENT" && <><div className="acc-columns"><label>Merek<input name="brand" required maxLength={100} placeholder="Contoh: Elegoo" /></label>
+        <label>Warna<input name="color" required maxLength={60} placeholder="Contoh: Hitam" /></label></div>
+        <label>Berat bersih per gulungan (gram)<input name="grams" type="number" required min="0.01" max="100000" step="0.01" defaultValue={1000} /></label></>}
       <label>{action === "reject" ? "Alasan penolakan" : action === "ship" ? "Referensi atau catatan pengiriman (opsional)" : "Catatan (opsional)"}
         <textarea autoFocus={action !== "receive"} name="note" required={action === "reject"} minLength={action === "reject" ? 3 : undefined} maxLength={500} rows={2} /></label>
       <div className="proc-buttons"><button type="submit" className="button primary">{busy ? "Menyimpan…" : confirmations[action]}</button>
@@ -90,7 +92,7 @@ function RequestDetail({ row, manager, busy, save, onOpenReceipts }: { row: Proc
   </div>;
 }
 
-export default function ProcurementView({ onOpenReceipts, fixedCenter, initialAction, initialItem, onChanged }: { initialItem?: RequestItem; onOpenReceipts: () => void; fixedCenter?: string; initialAction?: "submit" | "receive"; onChanged?: () => void }) {
+export default function ProcurementView({ fixedCenter, initialAction, initialItem, onChanged }: { initialItem?: RequestItem; fixedCenter?: string; initialAction?: "submit" | "receive"; onChanged?: () => void }) {
   const { user } = useAuth();
   const manager = Boolean(user && isStaff(user));
   const [center, setCenter] = useState(fixedCenter ?? ""), [status, setStatus] = useState(initialAction === "receive" ? "IN_TRANSIT" : "");
@@ -168,7 +170,7 @@ export default function ProcurementView({ onOpenReceipts, fixedCenter, initialAc
             <span className="proc-quantity"><strong>{number.format(row.quantity)} {row.unit}</strong><small>{categoryLabels[row.category]}</small></span>
             <span className={`proc-status s-${row.status.toLowerCase()}`}>{statusLabels[row.status]}</span><ChevronDown size={18} aria-hidden="true" /></button>
           <div id={`proc-${row.id}`} hidden={expanded !== row.id}>{expanded === row.id &&
-            <RequestDetail key={`${row.id}-${revision}`} row={row} manager={manager} busy={busy} save={save} onOpenReceipts={onOpenReceipts} />}</div>
+            <RequestDetail key={`${row.id}-${revision}`} row={row} manager={manager} busy={busy} save={save} />}</div>
         </article>)}</div>}
       {(cursors.length > 0 || page?.next) && <div className="proc-pager">
         <button className="button secondary" disabled={busy || !cursors.length} onClick={() => { setCursors(p => p.slice(0, -1)); setExpanded(""); }}>Sebelumnya</button>

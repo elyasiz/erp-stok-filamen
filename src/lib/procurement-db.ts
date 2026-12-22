@@ -1,5 +1,6 @@
 import "server-only";
 import { accessoryCommandIsReplay } from "./accessory-db";
+import { ensureCenterSchema } from "./center-schema";
 import { ensureProductSchema } from "./center-products";
 import { AccessoryError } from "./accessory-input";
 import { isStaff, type Actor } from "./account-types";
@@ -51,6 +52,7 @@ async function ensureProcurementSchema() {
 export async function saveProcurement(command: ProcurementCommand, actor: Actor) {
   await ensureProcurementSchema();
   const sql = accountSql();
+  if (command.action === "receive") await ensureCenterSchema();
   const { id, action } = command;
   const payload = JSON.stringify({ kind: "procurement", ...command });
   const staff = isStaff(actor);
@@ -72,6 +74,8 @@ export async function saveProcurement(command: ProcurementCommand, actor: Actor)
         where id=${command.requestId}::uuid and (${staff} or actor_id=${actor.id})`,
       sql`select tidigo_procurement_change(${id},${command.requestId},${action},${actor.id},${staff},${command.quantity},${command.note})`,
     );
+    if (command.action === "receive") queries.push(sql`select tidigo_receive_spools(${id},${command.requestId}::uuid,${command.quantity}::int,
+      ${command.spool?.brand ?? null}::text,${command.spool?.color ?? null}::text,${command.spool?.grams ?? null}::numeric)`);
   }
   try { await sql.transaction(queries); }
   catch (error) {
@@ -81,6 +85,8 @@ export async function saveProcurement(command: ProcurementCommand, actor: Actor)
     if (detail.includes("PROCUREMENT_LEAD_TIME")) throw new AccessoryError(400, procurementDateMessage);
     if (detail.includes("PROCUREMENT_NOT_FOUND")) throw new AccessoryError(404, "Pengajuan tidak ditemukan.");
     if (detail.includes("PROCUREMENT_STAFF")) throw new AccessoryError(403, "Tindakan ini memerlukan Admin Stok atau Owner.");
+    if (detail.includes("PROCUREMENT_SPOOL_DETAIL")) throw new AccessoryError(400, "Isi merek, warna, dan berat per gulungan. Muat ulang halaman jika kolomnya belum tampil.");
+    if (detail.includes("PROCUREMENT_SPOOL_LIMIT")) throw new AccessoryError(400, "Catat maksimal 50 gulungan dalam satu penerimaan.");
     if (detail.includes("PROCUREMENT_STAGE")) throw new AccessoryError(409, "Status pengajuan sudah berubah atau belum sesuai. Muat ulang daftar.");
     if (detail.includes("PROCUREMENT_QUANTITY")) throw new AccessoryError(409, "Jumlah diterima melebihi sisa pengajuan. Periksa jumlah dan muat ulang daftar.");
     if (detail.includes("ACCESSORY_OPENING_REQUIRED")) throw new AccessoryError(409, "Admin Stok atau Owner perlu mengisi saldo awal center ini di Stok aksesori sebelum penerimaan pertama.");

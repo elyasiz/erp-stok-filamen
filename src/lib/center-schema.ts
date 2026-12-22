@@ -4,6 +4,7 @@ import { ensureProductSchema } from "./center-products";
 import { ensureUsageSchema } from "./usage-db";
 import { ensureAccountSchema } from "./account-db";
 import { centerItemFunction } from "./center-items";
+import { receiveSpoolsFunction, useSpoolFunction, weeklyRecapFunction } from "./center-usage";
 
 let ready: Promise<void> | null = null;
 export function ensureCenterSchema() {
@@ -34,6 +35,22 @@ export function ensureCenterSchema() {
         item_key text not null, label text not null,
         workshop integer check (workshop >= 0), regular integer check (regular >= 0),
         primary key (branch, kind, item_key), check (workshop is not null or regular is not null))`,
+      sql`create table if not exists center_recaps (
+        branch text not null references accessory_branches, week date not null,
+        command_id uuid not null references center_commands, primary key (branch, week))`,
+      sql`create table if not exists center_low_reports (
+        branch text not null references accessory_branches, item_key text not null,
+        actor_name text not null, at timestamptz not null default clock_timestamp(), primary key (branch, item_key))`,
+      sql`create or replace view tidigo_low_items as
+        select r.* from center_low_reports r join accessory_balances b using (branch,item_key)
+        where not b.archived and not exists(select 1 from accessory_ledger l join accessory_commands m on m.id=l.command_id
+          where l.branch=r.branch and l.item_key=r.item_key and l.delta>0 and m.at>r.at)`,
+      sql`create table if not exists center_spool_moves (
+        command_id uuid not null references center_commands, branch text not null references accessory_branches,
+        source_row integer not null, label text not null, purpose text not null check (purpose in ('WORKSHOP','REGULAR','NON_CLASS','RECEIPT')),
+        delta numeric not null, balance numeric not null check (balance >= 0), note text not null,
+        actor_name text not null, at timestamptz not null default clock_timestamp(), primary key (command_id, source_row))`,
+      sql`create index if not exists center_spool_moves_date on center_spool_moves(branch, at desc)`,
       sql`create or replace function tidigo_center_grams() returns trigger language plpgsql as $$
         begin
           insert into center_gram_history(branch,item_id,label,delta,balance) select branch,old.id,old.code,
@@ -47,6 +64,9 @@ export function ensureCenterSchema() {
       sql`create or replace function tidigo_center_assert(ok boolean, msg text) returns void language plpgsql as $$
         begin if ok is not true then raise exception '%', msg; end if; end $$`,
       centerItemFunction(sql),
+      weeklyRecapFunction(sql),
+      useSpoolFunction(sql),
+      receiveSpoolsFunction(sql),
       sql`create or replace function tidigo_review_count(p_review uuid,p_count uuid,p_branch text,p_approve boolean) returns void language plpgsql as $$
         declare c record; a record; inv record;
         begin

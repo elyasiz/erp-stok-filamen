@@ -1,3 +1,5 @@
+import { jakartaDay } from "./accessory-data";
+
 export function centerLabel(branch: string) {
   return branch === "BSD 2" ? "BSD West Village (BSD 2)" : branch;
 }
@@ -10,8 +12,20 @@ export const stockCategories = {filament:"Stok Filamen", accessory:"Perlengkapan
 export type CenterStock = { kind: keyof typeof stockCategories; key: string; label: string; code: string; color: string; quantity: number; status: string };
 export type CenterCount = { id: string; label: string; unit: string; book: number; physical: number; note: string; actor: string; at: string; state: string; reviewer: string | null };
 export type CenterEvent = { at: string; label: string; reason: string; delta: number | null; balance: number | null; unit: string; actor: string; note: string };
-export type Directory = { branches: { name: string; displayName?: string | null; grams: number; units: number; productUnits: number; productItems: number; shipping: number; ready: boolean; unlinked: number }[]; coaches: { id: string; name: string; branch: string | null }[] };
-export type CenterDetail = { stock: CenterStock[]; counts: CenterCount[]; history: CenterEvent[]; shipping: number; ready: boolean; snapshot: Snapshot | null; linkedRows: number[]; needs: ClassNeed[] };
+export type Directory = { branches: { name: string; displayName?: string | null; grams: number; units: number; productUnits: number; productItems: number; shipping: number; ready: boolean; unlinked: number; low: number; recapWeek: string | null }[]; coaches: { id: string; name: string; branch: string | null }[] };
+export type CenterDetail = { stock: CenterStock[]; counts: CenterCount[]; history: CenterEvent[]; shipping: number; ready: boolean; snapshot: Snapshot | null; linkedRows: number[]; needs: ClassNeed[]; recap: Recap | null; low: LowReport[] };
+
+export type Recap = { week: string; actor: string; at: string };
+export type LowReport = { key: string; actor: string; at: string };
+
+const dayFormat = new Intl.DateTimeFormat("id-ID", { timeZone: "UTC", day: "numeric", month: "short" });
+/** Minggu (Senin–Minggu, WIB) yang harus direkap: dibuka setiap Sabtu dan tetap bisa diisi sampai Jumat berikutnya. */
+export function recapWeek(now = new Date()) {
+  const date = new Date(jakartaDay(now) + "T00:00:00Z"), index = (date.getUTCDay() + 6) % 7;
+  date.setUTCDate(date.getUTCDate() - index - (index < 5 ? 7 : 0));
+  const end = new Date(date); end.setUTCDate(end.getUTCDate() + 6);
+  return { start: date.toISOString().slice(0, 10), label: dayFormat.format(date) + " – " + dayFormat.format(end) };
+}
 
 // Kebutuhan = jumlah minimal yang harus tersedia per jenis kelas. null = tidak dipakai di kelas itu.
 export type NeedKind = "accessory" | "filament";

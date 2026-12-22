@@ -358,7 +358,7 @@ function InventoryView() {
 
   return (
     <>
-      <ModuleHeading eyebrow="INVENTORY" title="Stok filamen" description="Kelola setiap spool dan refill hingga gram terakhir.">
+      <ModuleHeading eyebrow="TIGOLAB" title="Stok Filamen TIGOLAB" description="Khusus filamen milik TIGOLAB. Filamen center dicatat di Stok Center.">
         <button className="button secondary" onClick={() => void loadItems()} disabled={loading}><LoaderCircle className={loading ? "spin" : ""} size={17} /> Muat ulang</button>
         {canManage ? <button className="button primary" onClick={openCreate}><Plus size={17} /> Tambah filamen</button> : null}
       </ModuleHeading>
@@ -435,7 +435,7 @@ function UsageStartView({ onNavigate }: { onNavigate: (view: ViewId) => void }) 
       const items = await fetchInventoryItems();
       const next = items.find((item) => item.code.toUpperCase() === normalizedCode);
       if (!next) {
-        setToast(`Unit ${normalizedCode} tidak ditemukan di Stok Filamen.`);
+        setToast(`Unit ${normalizedCode} tidak ditemukan di Stok Filamen TIGOLAB.`);
         return;
       }
       if (!["AVAILABLE", "LOW_STOCK"].includes(next.status)) {
@@ -497,7 +497,7 @@ function UsageStartView({ onNavigate }: { onNavigate: (view: ViewId) => void }) 
   };
   return (
     <>
-      <ModuleHeading eyebrow="PENGGUNAAN · CHECK-OUT" title="Mulai penggunaan" description="Scan unit, isi pengambil dan jenis penggunaan, lalu konfirmasi." />
+      <ModuleHeading eyebrow="TIGOLAB · CHECK-OUT" title="Mulai penggunaan" description="Khusus filamen TIGOLAB. Scan unit, isi pengambil dan jenis penggunaan, lalu konfirmasi." />
       <div className="workflow-grid">
         <section className="form-panel">
           <div className="section-title"><div><h2>1. Scan barcode unit</h2><p>Kamera PC, kamera HP, dan scanner USB siap digunakan.</p></div></div>
@@ -573,7 +573,7 @@ function ActiveUsageView({ onNavigate }: { onNavigate: NavigateView }) {
   const unitTotal = sessions.reduce((sum, session) => sum + session.unitCount, 0);
   return (
     <>
-      <ModuleHeading eyebrow="PENGGUNAAN" title="Penggunaan aktif" description="Sesi yang sudah dikonfirmasi dan unit yang sedang berada di luar penyimpanan."><button className="button primary" onClick={() => onNavigate("usage-start")}><Plus size={17} /> Mulai penggunaan</button></ModuleHeading>
+      <ModuleHeading eyebrow="TIGOLAB" title="Penggunaan aktif" description="Sesi yang sudah dikonfirmasi dan unit yang sedang berada di luar penyimpanan."><button className="button primary" onClick={() => onNavigate("usage-start")}><Plus size={17} /> Mulai penggunaan</button></ModuleHeading>
       <section className="module-stats"><article><span>Sesi aktif</span><strong>{sessions.length}</strong><small>{unitTotal} unit filamen</small></article><article><span>Kelas</span><strong>{classSessions.length}</strong><small>{classSessions.reduce((sum, session) => sum + session.unitCount, 0)} unit</small></article><article><span>Trial Print</span><strong>{trialSessions.length}</strong><small>{trialSessions.reduce((sum, session) => sum + session.unitCount, 0)} unit</small></article><article><span>Sample</span><strong>{sampleSessions.length}</strong><small>{sampleSessions.reduce((sum, session) => sum + session.unitCount, 0)} unit</small></article></section>
       <section className="data-panel"><div className="toolbar"><label className="table-search"><Search size={17} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Cari nomor penggunaan atau pengguna..." /></label><button className="mini-button" onClick={() => void loadSessions()} disabled={loading}>{loading ? <LoaderCircle className="spin" size={15} /> : null} Muat ulang</button></div>{loadError ? <div className="inventory-load-error"><AlertCircle size={24} /><div><strong>Data belum dapat dimuat</strong><span>{loadError}</span></div><button className="mini-button" onClick={() => void loadSessions()}>Coba lagi</button></div> : <div className="table-wrap" tabIndex={0} role="region" aria-label="Tabel penggunaan aktif"><table className="data-table"><thead><tr><th>Nomor penggunaan</th><th>Pengambil</th><th>Jenis</th><th>Mulai</th><th>Unit</th><th>Durasi</th><th>Status</th><th>Aksi</th></tr></thead><tbody>{loading ? <tr><td colSpan={8}><div className="inventory-empty"><LoaderCircle className="spin" size={26} /><strong>Memuat penggunaan aktif...</strong></div></td></tr> : visibleSessions.length ? visibleSessions.map((session) => <tr key={session.id}><td><strong className="cell-main">{session.number}</strong></td><td>{session.userName}</td><td>{usageTypeLabel(session)}</td><td>{new Date(session.startedAt).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" })}</td><td>{session.unitCount} unit</td><td>{elapsedSince(session.startedAt)}</td><td><Status>Aktif</Status></td><td><button className="mini-button" onClick={() => onNavigate("usage-complete", session.id)}><ClipboardCheck size={14} /> Selesaikan</button></td></tr>) : <tr><td colSpan={8}><div className="inventory-empty"><span><ScanBarcode size={25} /></span><strong>{query ? "Penggunaan tidak ditemukan" : "Belum ada penggunaan aktif"}</strong><p>{query ? "Coba kata pencarian lain." : "Sesi yang dikonfirmasi dari menu Mulai Penggunaan akan tampil di sini."}</p></div></td></tr>}</tbody></table></div>}</section>
     </>
@@ -586,11 +586,11 @@ function SettingsView() {
 }
 
 export function ModuleView({ view, onNavigate, usageSessionId, reports }: { reports: ReportState; view: ViewId; onNavigate: NavigateView; usageSessionId: string | null }) {
-  if (view === "center") return <CenterView onNavigate={onNavigate} />;
+  if (view === "center") return <CenterView />;
   if (view === "printing") return <PrintingHub />;
   if (view === "inventory") return <InventoryView />;
   if (view === "accessories") return <AccessoriesView />;
-  if (view === "procurement") return <ProcurementView onOpenReceipts={() => onNavigate("receipt")} />;
+  if (view === "procurement") return <ProcurementView />;
   if (view === "receipt") return <ReceiptView />;
   if (view === "usage-start") return <UsageStartView onNavigate={onNavigate} />;
   if (view === "usage-active") return <ActiveUsageView onNavigate={onNavigate} />;

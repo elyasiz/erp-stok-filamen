@@ -17,9 +17,8 @@ function errorResponse(error: unknown) {
 
 export async function GET(request: Request) {
   try {
-    const actor = await requireUser(request);
-    const items = await listInventory();
-    return Response.json({ items: actor.role === "COACH" ? items.map(item => ({ ...item, unitCost: null })) : items });
+    await requireUser(request, ["OWNER", "ADMIN"]);
+    return Response.json({ items: await listInventory() });
   } catch (error) {
     return errorResponse(error);
   }

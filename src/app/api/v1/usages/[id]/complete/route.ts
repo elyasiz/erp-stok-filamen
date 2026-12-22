@@ -5,7 +5,7 @@ export const dynamic = "force-dynamic";
 
 export async function POST(request: Request, context: RouteContext<"/api/v1/usages/[id]/complete">) {
   try {
-    const actor = await requireUser(request);
+    const actor = await requireUser(request, ["OWNER", "ADMIN"]);
     const { id } = await context.params;
     const input = parseUsageCompletionInput(await request.json());
     return Response.json({ session: await completeUsageSession(id, input, actor) });
