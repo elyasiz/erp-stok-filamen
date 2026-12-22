@@ -1,7 +1,7 @@
 import { AccessoryError, amount, branchName, field, identifier, itemLabel, readPeriod } from "./accessory-input";
 import { isStaff, type Actor } from "./account-types";
 import { jakartaDay, outgoing, type Reason } from "./accessory-data";
-import type { Snapshot } from "./center-data";
+import { needLabel, recapWeek, type Snapshot } from "./center-data";
 function invalid(message: string): never { throw new AccessoryError(400, message); }
 function rows(value: unknown) {
   if (!Array.isArray(value) || !value.length || value.length > 100 || value.some(r => !r || typeof r !== "object")) invalid("Periksa baris data opname (1–100 baris per kategori).");
@@ -38,6 +38,26 @@ export function centerCommand(raw: Record<string, unknown>, actor: Actor) {
     if (!outgoing.includes(raw.reason as Reason)) invalid("Pilih jenis pemakaian.");
     return {...base,action:"use" as const,label:itemLabel(raw.label),reason:raw.reason as Reason,quantity:amount(raw.quantity,1),note:field(raw.note,"kegiatan",300,3)};
   }
+  if (raw.action === "recap") {
+    const due = recapWeek();
+    if (raw.week !== due.start) invalid("Minggu rekap sudah berganti. Muat ulang halaman.");
+    const items = rows(raw.items).map(r => {
+      const item = { key:itemLabel(r.key).toLowerCase(), book:amount(r.book,0,"stok ERP",2_147_483_647), physical:amount(r.physical,0,"sisa barang"),
+        workshop:amount(r.workshop,0,"pemakaian Workshop",2_147_483_647), regular:amount(r.regular,0,"pemakaian Reguler",2_147_483_647) };
+      if (item.workshop + item.regular !== Math.max(0, item.book - item.physical)) invalid("Pembagian Workshop dan Reguler harus sama dengan jumlah terpakai.");
+      return item;
+    });
+    if (new Set(items.map(i => i.key)).size !== items.length) invalid("Ada barang yang tercatat dua kali. Muat ulang halaman.");
+    return {...base,action:"recap" as const,week:due.start,note:"Rekap mingguan " + due.label,items};
+  }
+  if (raw.action === "spool") {
+    if (raw.purpose !== "WORKSHOP" && raw.purpose !== "REGULAR" && raw.purpose !== "NON_CLASS") invalid("Pilih Workshop, Reguler, atau Nonkelas.");
+    const grams = weight(raw.grams), book = weight(raw.book);
+    if (grams <= 0 || grams > book) invalid("Gram yang dipakai harus lebih dari 0 dan tidak melebihi sisa gulungan.");
+    return {...base,action:"spool" as const,row:amount(raw.row,1,"baris gulungan"),brand:field(raw.brand,"merek",100),color:field(raw.color,"warna",60),
+      book,grams,purpose:raw.purpose as "WORKSHOP"|"REGULAR"|"NON_CLASS",note:field(raw.note,"nama kelas atau kegiatan",300,3)};
+  }
+  if (raw.action === "low") return {...base,action:"low" as const,key:itemLabel(raw.key).toLowerCase(),active:raw.active!==false};
   if (raw.action === "count") {
     if(raw.kind !== "accessory" && raw.kind !== "filament" && raw.kind !== "product") invalid("Pilih kategori stok.");
     const kind = raw.kind;
@@ -65,7 +85,7 @@ export function centerCommand(raw: Record<string, unknown>, actor: Actor) {
     }
     case "need": {
       if (raw.kind !== "accessory" && raw.kind !== "filament") invalid("Pilih perlengkapan atau filamen.");
-      const label = raw.kind === "filament" ? field(raw.label,"warna",60).replace(/\s+/g," ") : itemLabel(raw.label);
+      const label = raw.kind === "filament" ? field(raw.label,"warna",60).replace(/\s+/g," ") : needLabel(itemLabel(raw.label));
       const workshop = raw.workshop == null ? null : amount(raw.workshop,0,"kebutuhan Workshop");
       const regular = raw.regular == null ? null : amount(raw.regular,0,"kebutuhan Reguler");
       if (raw.remove !== true && workshop === null && regular === null) invalid("Pilih Workshop, Reguler, atau keduanya.");

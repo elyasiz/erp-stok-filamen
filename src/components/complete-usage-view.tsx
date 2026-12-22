@@ -182,7 +182,7 @@ export default function CompleteUsageView({ initialSessionId, onOpenActive }: { 
   };
 
   return <>
-    <div className="module-heading"><div><span className="eyebrow">PENGGUNAAN · CHECK-IN</span><h1>Selesaikan penggunaan</h1><p>Data berasal dari Penggunaan Aktif. Verifikasi unit dan catat gram yang benar-benar terpakai.</p></div><div className="heading-actions"><button className="button secondary" onClick={onOpenActive} disabled={saving}>Penggunaan Aktif</button></div></div>
+    <div className="module-heading"><div><span className="eyebrow">TIGOLAB · CHECK-IN</span><h1>Selesaikan penggunaan</h1><p>Data berasal dari Penggunaan Aktif. Verifikasi unit dan catat gram yang benar-benar terpakai.</p></div><div className="heading-actions"><button className="button secondary" onClick={onOpenActive} disabled={saving}>Penggunaan Aktif</button></div></div>
     {error ? <div className="inventory-form-error completion-alert" role="alert"><AlertCircle size={18} /><span>{error}</span><button className="mini-button" disabled={saving || loading} onClick={() => session ? void selectSession(session.id) : void startAnother()}>Muat ulang</button></div> : null}
     {session?.status === "COMPLETED" ? <section className="form-panel completion-success">
       <CheckCircle2 size={36} /><h2>Sesi sudah selesai</h2><p>{session.number} · {session.userName} · {typeLabel(session)}</p>

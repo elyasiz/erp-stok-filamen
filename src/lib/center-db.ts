@@ -2,7 +2,7 @@ import "server-only";
 import { accountSql } from "./audit-db";
 import { isStaff, type Actor } from "./account-types";
 import { AccessoryError } from "./accessory-input";
-import type { CenterCount, CenterDetail, CenterEvent, CenterStock, Directory } from "./center-data";
+import { needLabel, type CenterCount, type CenterDetail, type CenterEvent, type CenterStock, type Directory } from "./center-data";
 import type { centerCommand } from "./center-input";
 import { ensureCenterSchema } from "./center-schema";
 
@@ -20,7 +20,9 @@ export async function centerDirectory(actor: Actor): Promise<Directory> {
       exists(select 1 from accessory_commands where branch=b.name and payload->>'kind'='setup') ready,
       coalesce((select count(*)::int from center_openings o cross join lateral jsonb_array_elements(o.data->'spools') r where o.branch=b.name and not (r ? 'deleted')),0) -
         (select count(*)::int from center_spools where branch=b.name and source_row is not null) unlinked,
-      (select count(*)::int from tidigo_procurement_requests where branch=b.name and status in ('SENT','PARTIAL')) shipping
+      (select count(*)::int from tidigo_procurement_requests where branch=b.name and status in ('SENT','PARTIAL')) shipping,
+      (select count(*)::int from tidigo_low_items where branch=b.name) low,
+      (select max(week)::text from center_recaps where branch=b.name) "recapWeek"
       from accessory_branches b where not b.archived and (${staff} or exists(select 1 from center_coaches c where c.branch=b.name and c.user_id=${actor.id})) order by b.name`,
     sql`select u.id,u.name,c.branch from app_users u left join center_coaches c on c.user_id=u.id where ${staff} and u.role='COACH' and u.status='ACTIVE' order by u.name`
   ]);
@@ -29,7 +31,7 @@ export async function centerDirectory(actor: Actor): Promise<Directory> {
 export async function centerDetail(branch:string,actor:Actor):Promise<CenterDetail> {
   await ensureCenterSchema();
   const sql=accountSql();
-  const [,stock,counts,history,info,linked,needs]=await sql.transaction([
+  const [,stock,counts,history,info,linked,needs,recaps,low]=await sql.transaction([
     sql`select tidigo_center_assert(exists(select 1 from accessory_branches b where b.name=${branch} and not b.archived and
       (${isStaff(actor)} or exists(select 1 from center_coaches c where c.branch=b.name and c.user_id=${actor.id}))),'CENTER_ACCESS')`,
     sql`select 'accessory' kind,item_key key,label,'' code,'' color,quantity::float8 quantity,'' status from accessory_balances where branch=${branch} and not archived
@@ -44,6 +46,9 @@ export async function centerDetail(branch:string,actor:Actor):Promise<CenterDeta
       where l.branch=${branch}
       union all select m.at,p.label,m.reason,m.delta::float8,m.balance::float8,'unit',m.actor_name,m.note
         from center_product_moves m join center_products p using(branch,item_key) where m.branch=${branch}
+      union all select at,label,case purpose when 'RECEIPT' then 'SPOOL_RECEIVED' else 'SPOOL_USED' end,delta::float8,balance::float8,'g',actor_name,
+        concat(case purpose when 'WORKSHOP' then 'Workshop' when 'REGULAR' then 'Reguler' when 'RECEIPT' then 'Pengadaan' else 'Nonkelas' end,' · ',note)
+        from center_spool_moves where branch=${branch}
       union all select h.at,h.label,coalesce(a.action,'GRAM'),h.delta::float8,h.balance::float8,'g',coalesce(a.actor_name,'Sistem ERP'),coalesce(nullif(a.reason,''),a.activity,'')
       from center_gram_history h left join lateral (select e.action,e.reason,e.actor_name,concat_ws(' · ',case s.class_type when 'WORKSHOP' then 'Workshop' when 'REGULAR' then 'Reguler' end,nullif(s.activity_name,'')) activity from audit_events e
         left join usage_sessions s on e.entity_type='usage' and s.id::text=e.entity_id
@@ -58,9 +63,11 @@ export async function centerDetail(branch:string,actor:Actor):Promise<CenterDeta
       exists(select 1 from accessory_commands where branch=${branch} and payload->>'kind'='setup') ready,
       (select data from center_openings where branch=${branch}) snapshot`,
     sql`select source_row from center_spools where branch=${branch} and source_row is not null`,
-    sql`select kind,item_key key,label,workshop,regular from center_needs where branch=${branch}`
+    sql`select kind,item_key key,label,workshop,regular from center_needs where branch=${branch}`,
+    sql`select r.week::text,c.actor_name actor,c.at from center_recaps r join center_commands c on c.id=r.command_id where r.branch=${branch} order by r.week desc limit 1`,
+    sql`select item_key key,actor_name actor,at from tidigo_low_items where branch=${branch}`
   ],{isolationLevel:"RepeatableRead",readOnly:true});
-  return {stock:stock as CenterStock[],counts:counts as CenterCount[],history:history as CenterEvent[],ready:info[0].ready,shipping:info[0].shipping,snapshot:info[0].snapshot,linkedRows:linked.map(r=>r.source_row),needs:needs as CenterDetail["needs"]};
+  return {stock:stock as CenterStock[],counts:counts as CenterCount[],history:history as CenterEvent[],ready:info[0].ready,shipping:info[0].shipping,snapshot:info[0].snapshot,linkedRows:linked.map(r=>r.source_row),needs:needs as CenterDetail["needs"],recap:(recaps[0] as CenterDetail["recap"]) ?? null,low:low as CenterDetail["low"]};
 }
 
 export async function saveCenter(cmd:ReturnType<typeof centerCommand>,actor:Actor) {
@@ -108,7 +115,8 @@ export async function saveCenter(cmd:ReturnType<typeof centerCommand>,actor:Acto
   if (cmd.action==="manageItem") {
     q.push(sql`select tidigo_manage_center_item(${id})`);
     // Kebutuhan kelas mengikuti nama barang yang diganti, dan dilepas saat barang dihapus.
-    if (cmd.kind==="accessory" && cmd.previous && cmd.previous.key!==cmd.label.toLowerCase()) {
+    if (cmd.kind==="accessory" && cmd.previous && cmd.previous.key!==cmd.label.toLowerCase()
+      && !["Ring Besi","Ring 3D"].includes(needLabel(cmd.previous.key))) {
       const oldKey=cmd.previous.key, newKey=cmd.label.toLowerCase();
       q.push(sql`delete from center_needs where branch=${branch} and kind='accessory' and item_key=${oldKey}
           and (${cmd.mode}='remove' or exists(select 1 from center_needs where branch=${branch} and kind='accessory' and item_key=${newKey}))`,
@@ -122,6 +130,13 @@ export async function saveCenter(cmd:ReturnType<typeof centerCommand>,actor:Acto
         values(${branch},${cmd.kind},${itemKey},${cmd.label},${cmd.workshop}::int,${cmd.regular}::int)
         on conflict(branch,kind,item_key) do update set label=excluded.label,workshop=excluded.workshop,regular=excluded.regular`);
   }
+  if(cmd.action==="recap") q.push(sql`select tidigo_weekly_recap(${id})`);
+  if(cmd.action==="spool") q.push(sql`select tidigo_use_spool(${id})`);
+  if(cmd.action==="low") q.push(cmd.active ? sql`with saved as (insert into center_low_reports(branch,item_key,actor_name)
+      select distinct branch,tidigo_need_key(item_key),${actor.name} from accessory_balances where branch=${branch} and tidigo_need_key(item_key)=${cmd.key} and not archived
+      on conflict(branch,item_key) do update set actor_name=excluded.actor_name,at=clock_timestamp() returning 1)
+      select tidigo_center_assert(exists(select 1 from saved),'ACCESSORY_UNKNOWN_ITEM')`
+    : sql`delete from center_low_reports where branch=${branch} and item_key=${cmd.key}`);
   if(cmd.action==="use") q.push(sql`insert into accessory_commands(id,branch,actor_id,actor_name,payload) values(${id},${branch},${actor.id},${actor.name},${data}::jsonb)`,
     sql`select tidigo_accessory_post(${id},${branch},${cmd.label},${cmd.reason},${cmd.quantity},${cmd.note},null,null)`);
   if(cmd.action==="assign") q.push(sql`select tidigo_center_assert(exists(select 1 from app_users where id=${cmd.userId} and role='COACH' and status='ACTIVE'),'CENTER_COACH')`,

@@ -5,7 +5,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET(_request: Request, context: RouteContext<"/api/v1/usages/[id]">) {
   try {
-    const actor = await requireUser(_request);
+    const actor = await requireUser(_request, ["OWNER", "ADMIN"]);
     const { id } = await context.params;
     const session = await getUsageSession(id, actor);
     return session ? Response.json({ session }) : Response.json({ message: "Sesi penggunaan tidak ditemukan." }, { status: 404 });

@@ -5,6 +5,10 @@ import { centerCommand } from "@/lib/center-input";
 import { centerDirectory, centerDetail, saveCenter } from "@/lib/center-db";
 export const dynamic="force-dynamic";
 const conflicts:Record<string,string> = {
+  CENTER_WEEK_DONE:"Rekap minggu ini sudah diisi untuk center ini. Muat ulang halaman.",
+  CENTER_RECAP_STALE:"Stok berubah sejak formulir dibuka. Muat ulang, lalu periksa kembali sisanya.",
+  CENTER_SPOOL_SHORT:"Gram yang dipakai melebihi sisa gulungan.",
+  ACCESSORY_OPENING_REQUIRED:"Admin perlu mengisi saldo awal perlengkapan center ini dahulu.",
   CENTER_PRINTING:"Masih ada antrean atau proyek murid yang belum dituntaskan di Printing Hub.",
   CENTER_ITEM_PENDING:"Selesaikan pengadaan atau pemeriksaan stok barang ini sebelum mengganti nama atau menghapusnya.",
   CENTER_ITEM_EXISTS:"Nama barang sudah terdaftar di center ini.",

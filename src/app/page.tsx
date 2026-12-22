@@ -12,7 +12,7 @@ import LoginView from "@/components/login-view";
 import { PasswordChangeScreen } from "@/components/password-form";
 import { initials, ProfileView } from "@/components/accounts-view";
 import MyUsageView from "@/components/my-usage-view";
-import { isStaff, roleLabels } from "@/lib/account-types";
+import { isStaff, roleLabels, type AppUser } from "@/lib/account-types";
 
 const navigation: Array<{ label: string; items: Array<{ label: string; icon: LucideIcon; view: ViewId; count?: string }> }> = [
   {
@@ -20,7 +20,6 @@ const navigation: Array<{ label: string; items: Array<{ label: string; icon: Luc
     items: [
       { label: "Dashboard", icon: LayoutDashboard, view: "dashboard" },
       { label: "Stok Center", icon: Package, view: "center" },
-      { label: "Stok filamen", icon: Boxes, view: "inventory" },
       { label: "Stok aksesori", icon: Package, view: "accessories" },
     ],
   },
@@ -29,11 +28,19 @@ const navigation: Array<{ label: string; items: Array<{ label: string; icon: Luc
     items: [
       { label: "Printing Hub", icon: Printer, view: "printing" },
       { label: "Pengadaan Barang", icon: ShoppingCart, view: "procurement" },
+    ],
+  },
+  {
+    label: "TIGOLAB",
+    items: [
+      { label: "Stok Filamen TIGOLAB", icon: Boxes, view: "inventory" },
       { label: "Barang masuk", icon: PackagePlus, view: "receipt" },
       { label: "Mulai penggunaan", icon: ScanLine, view: "usage-start" },
       { label: "Penggunaan aktif", icon: Clock3, view: "usage-active" },
       { label: "Selesaikan", icon: ClipboardCheck, view: "usage-complete" },
       { label: "Penggunaan saya", icon: Clock3, view: "my-usage" },
+      { label: "Koreksi penggunaan", icon: ClipboardPenLine, view: "corrections" },
+      { label: "Verifikasi gram", icon: Scale, view: "weighings" },
     ],
   },
   {
@@ -41,13 +48,18 @@ const navigation: Array<{ label: string; items: Array<{ label: string; icon: Luc
     items: [
       { label: "Laporan", icon: BarChart3, view: "reports" },
       { label: "Riwayat stok", icon: History, view: "history" },
-      { label: "Koreksi penggunaan", icon: ClipboardPenLine, view: "corrections" },
-      { label: "Verifikasi gram", icon: Scale, view: "weighings" },
       { label: "Pengguna & hak akses", icon: Users, view: "users" },
       { label: "Aktivitas pengguna", icon: History, view: "activity" },
     ],
   },
 ];
+
+const ownerViews: ViewId[] = ["users", "settings"];
+// Coach bekerja di Stok Center; Dashboard, TIGOLAB, dan pengawasan khusus Owner/Admin.
+const staffViews: ViewId[] = ["dashboard", "inventory", "receipt", "usage-start", "usage-active", "usage-complete", "my-usage", "corrections", "weighings", "reports", "history", "activity"];
+function canOpen(user: AppUser, view: ViewId) {
+  return ownerViews.includes(view) ? user.role === "OWNER" : staffViews.includes(view) ? isStaff(user) : true;
+}
 
 function Logo() {
   return (
@@ -86,8 +98,7 @@ function Sidebar({ open, activeView, onClose, onSelect, reports }: { reports: Re
       if (previousFocus?.getClientRects().length) previousFocus.focus();
     };
   }, [open, onClose]);
-  const allowed = (view: ViewId) => user && (view === "users" || view === "settings" ? user.role === "OWNER" : ["reports", "history", "receipt", "activity", "corrections", "weighings"].includes(view) ? isStaff(user) : true);
-  const groups = navigation.map(group => ({ ...group, items: group.items.filter(item => allowed(item.view)) })).filter(group => group.items.length);
+  const groups = navigation.map(group => ({ ...group, items: group.items.filter(item => user && canOpen(user, item.view)) })).filter(group => group.items.length);
   return (
     <>
       <div className={`sidebar-backdrop ${open ? "show" : ""}`} onClick={onClose} aria-hidden="true" />
@@ -108,7 +119,7 @@ function Sidebar({ open, activeView, onClose, onSelect, reports }: { reports: Re
                 return (
                   <button className={`nav-item ${activeView === item.view ? "active" : ""}`} key={item.label} type="button" onClick={() => onSelect(item.view)}>
                     <Icon size={18} strokeWidth={1.8} />
-                    <span>{user?.role === "COACH" && item.view === "dashboard" ? "Beranda saya" : user?.role === "COACH" && item.view === "usage-active" ? "Penggunaan aktif saya" : item.label}</span>
+                    <span>{item.label}</span>
                     {item.count ? <em>{item.count}</em> : null}
                   </button>
                 );
@@ -124,7 +135,7 @@ function Sidebar({ open, activeView, onClose, onSelect, reports }: { reports: Re
           </button> : null}
           {user && isStaff(user) ? <div className="storage-card">
             <div className="storage-card-head">
-              <span>Stok sehat</span>
+              <span>Stok sehat TIGOLAB</span>
               <strong>{reports.loading || !reports.data ? "—" : `${reports.data.summary.healthyPercent}%`}</strong>
             </div>
             <div className="storage-bar"><i style={{ width: `${reports.loading ? 0 : reports.data?.summary.healthyPercent ?? 0}%` }} /></div>
@@ -146,7 +157,8 @@ function Workspace() {
   const { user } = useAuth();
   const [menuOpen, setMenuOpen] = useState(false);
   const closeMenu = useCallback(() => setMenuOpen(false), []);
-  const [view, setView] = useState<ViewId>(() => user?.role === "COACH" && typeof window !== "undefined" && !window.location.hash ? "center" : viewFromHash());
+  const [requestedView, setView] = useState<ViewId>(viewFromHash);
+  const view: ViewId = user && !canOpen(user, requestedView) ? "center" : requestedView;
   useEffect(() => {
     const sync = () => { setView(viewFromHash()); setMenuOpen(false); };
     window.addEventListener("hashchange", sync);
@@ -155,9 +167,7 @@ function Workspace() {
   const reports = useReports(view, Boolean(user && isStaff(user)));
   const [usageSessionId, setUsageSessionId] = useState<string | null>(null);
   const selectView = (nextView: ViewId, sessionId?: string) => {
-    if (!user) return;
-    if (["users", "settings"].includes(nextView) && user.role !== "OWNER") return;
-    if (["receipt", "reports", "history", "activity", "corrections", "weighings"].includes(nextView) && !isStaff(user)) return;
+    if (!user || !canOpen(user, nextView)) return;
     setView(nextView);
     if (viewHashes[nextView] || Object.values(viewHashes).includes(window.location.hash)) {
       window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search + (viewHashes[nextView] ?? ""));
@@ -188,8 +198,8 @@ function Workspace() {
             </label>
           </div>
           <div className="topbar-actions">
-            <button className="icon-button notification" onClick={() => selectView("my-usage")} aria-label="Lihat penggunaan saya"><Bell size={19} /></button>
-            <div className="divider" />
+            {canOpen(user, "my-usage") ? <><button className="icon-button notification" onClick={() => selectView("my-usage")} aria-label="Lihat penggunaan saya"><Bell size={19} /></button>
+            <div className="divider" /></> : null}
             <button className="profile-button" type="button" onClick={() => selectView("profile")}>
               <span className="avatar">{initials(user.name)}</span>
               <span className="profile-copy"><strong>{user.name}</strong><small>{roleLabels[user.role]}</small></span>
@@ -199,11 +209,11 @@ function Workspace() {
         </header>
 
         <main className="dashboard">
-          {view === "profile" ? <ProfileView /> : view === "my-usage" || view === "dashboard" && user.role === "COACH" ? <MyUsageView onNavigate={selectView} onChanged={reports.reload} /> : view === "dashboard" ? <DashboardView state={reports} onNavigate={selectView} /> : <ModuleView view={view} onNavigate={selectView} usageSessionId={usageSessionId} reports={reports} />}
+          {view === "profile" ? <ProfileView /> : view === "my-usage" ? <MyUsageView onNavigate={selectView} onChanged={reports.reload} /> : view === "dashboard" ? <DashboardView state={reports} onNavigate={selectView} /> : <ModuleView view={view} onNavigate={selectView} usageSessionId={usageSessionId} reports={reports} />}
         </main>
       </div>
 
-      {view !== "printing" && <button className="mobile-scan" onClick={() => selectView("usage-start")} aria-label="Mulai scan barcode"><Plus size={19} /><ScanBarcode size={21} /></button>}
+      {view !== "printing" && canOpen(user, "usage-start") && <button className="mobile-scan" onClick={() => selectView("usage-start")} aria-label="Mulai scan barcode"><Plus size={19} /><ScanBarcode size={21} /></button>}
     </div>
   );
 }

@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import type { NeedKind, NeedRow } from "@/lib/center-data";
+import type { LowReport, NeedKind, NeedRow } from "@/lib/center-data";
 import type { SaveCenter } from "./center-import";
 import type { RequestItem } from "./procurement-view";
 
@@ -40,8 +40,8 @@ function NeedForm({row, filter, busy, save, onClose}: {
   </form>;
 }
 
-export default function CenterNeeds({rows, staff, busy, save, onRequest}: {
-  rows: NeedRow[]; staff: boolean; busy: boolean; save: SaveCenter; onRequest: (item: RequestItem) => void;
+export default function CenterNeeds({rows, low, staff, busy, save, onRequest}: {
+  rows: NeedRow[]; low: LowReport[]; staff: boolean; busy: boolean; save: SaveCenter; onRequest: (item: RequestItem) => void;
 }) {
   const [filter,setFilter] = useState<Filter>("all"), [search,setSearch] = useState("");
   const [editing,setEditing] = useState("");
@@ -49,6 +49,7 @@ export default function CenterNeeds({rows, staff, busy, save, onRequest}: {
   const visible = inClass.filter(r=>title(r).toLowerCase().includes(search.toLowerCase()));
   const count = (status: NeedRow["status"]) => inClass.filter(r=>r.status===status).length;
   const id = (r: NeedRow) => r.kind+":"+r.key;
+  const report = (r: NeedRow) => r.kind==="accessory" ? low.find(l=>l.key===r.key) : undefined;
   const amount = (value: number | null, r: NeedRow) => value===null ? "–" : value===0 ? "Belum diisi" : nf.format(value)+" "+unit(r.kind);
   const columns = (filter==="all" ? 4 : 3) + 2;
   return <section className="acc-panel">
@@ -61,11 +62,12 @@ export default function CenterNeeds({rows, staff, busy, save, onRequest}: {
     <label className="acc-form">Cari barang<input type="search" value={search} onChange={e=>setSearch(e.target.value)}/></label>
     {visible.length ? <div className="acc-scroll"><table className="acc-table center-need-table"><thead><tr><th>Barang</th><th>Stok</th>
       {filter!=="regular" && <th>Workshop</th>}{filter!=="workshop" && <th>Reguler</th>}<th>Status</th><th>Tindakan</th></tr></thead>
-      {visible.map(r=><tbody key={id(r)}><tr><td>{title(r)}</td><td>{r.stock===null ? "–" : nf.format(r.stock)+" "+unit(r.kind)}</td>
+      {visible.map(r=><tbody key={id(r)}><tr><td>{title(r)}{r.kind==="accessory" && r.items>1 && <small>Gabungan {r.items} jenis</small>}{report(r) && <small>Dilaporkan hampir habis oleh {report(r)!.actor}</small>}</td><td>{r.stock===null ? "–" : nf.format(r.stock)+" "+unit(r.kind)}</td>
         {filter!=="regular" && <td>{amount(r.workshop,r)}</td>}{filter!=="workshop" && <td>{amount(r.regular,r)}</td>}
         <td><span className={"center-need-status "+r.status.toLowerCase()}>{r.status==="SHORT" ? "Kurang "+nf.format(r.short)+" "+unit(r.kind) : r.status==="ENOUGH" ? "Cukup" : r.status==="UNLISTED" ? "Belum didata" : "Belum diisi"}</span></td>
         <td><div className="acc-tools">{staff && <button className="acc-text" disabled={busy} aria-label={"Atur kebutuhan "+title(r)} onClick={()=>setEditing(editing===id(r)?"":id(r))}>Atur</button>}
-          {(r.status==="SHORT" || r.status==="UNLISTED") && <button className="acc-text" aria-label={"Minta "+title(r)} onClick={()=>onRequest({category:r.kind==="filament"?"FILAMENT":"ACCESSORY",label:title(r)})}>Minta</button>}</div></td></tr>
+          {(r.status==="SHORT" || r.status==="UNLISTED") && <button className="acc-text" aria-label={"Minta "+title(r)} onClick={()=>onRequest({category:r.kind==="filament"?"FILAMENT":"ACCESSORY",label:title(r)})}>Minta</button>}
+          {r.kind==="accessory" && r.stock!==null && <button className="acc-text" disabled={busy} aria-label={(report(r)?"Batalkan laporan ":"Laporkan hampir habis ")+title(r)} onClick={()=>void save({action:"low",key:r.key,active:!report(r)},report(r)?"Laporan dibatalkan.":title(r)+" dilaporkan hampir habis.")}>{report(r)?"Batalkan laporan":"Hampir habis"}</button>}</div></td></tr>
         {staff && editing===id(r) && <tr><td colSpan={columns}><NeedForm row={r} filter={filter} busy={busy} save={save} onClose={()=>setEditing("")}/></td></tr>}
       </tbody>)}</table></div>
       : <p className="acc-empty">{search ? "Tidak ada barang yang cocok." : filter==="regular" ? "Belum ada barang untuk kelas Reguler." : "Belum ada barang di center ini."}</p>}

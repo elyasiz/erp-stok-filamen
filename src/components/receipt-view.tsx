@@ -365,7 +365,7 @@ export default function ReceiptView() {
   return (
     <>
       <div className="module-heading">
-        <div><span className="eyebrow">INVENTORY · BARANG MASUK</span><h1>{editorMode ? (editorMode === "create" ? "Penerimaan baru" : `Ubah ${selected?.receiptNumber ?? "penerimaan"}`) : "Barang masuk"}</h1><p>{editorMode ? "Catat invoice dan produk yang benar-benar diterima." : "Kelola penerimaan supplier dan sinkronkan unit ke stok filamen."}</p></div>
+        <div><span className="eyebrow">TIGOLAB · BARANG MASUK</span><h1>{editorMode ? (editorMode === "create" ? "Penerimaan baru" : `Ubah ${selected?.receiptNumber ?? "penerimaan"}`) : "Barang masuk"}</h1><p>{editorMode ? "Catat invoice dan produk yang benar-benar diterima." : "Kelola penerimaan supplier dan sinkronkan unit ke stok filamen."}</p></div>
         <div className="heading-actions">{editorMode ? <button className="button secondary" onClick={closeEditor} disabled={saving}><ArrowLeft size={17} /> Kembali ke riwayat</button> : <><button className="button secondary" onClick={() => void loadReceipts()} disabled={loading}><LoaderCircle className={loading ? "spin" : ""} size={17} /> Muat ulang</button><button className="button primary" onClick={openCreate}><Plus size={17} /> Catat penerimaan</button></>}</div>
       </div>
 
