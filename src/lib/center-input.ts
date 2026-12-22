@@ -98,7 +98,6 @@ export function centerCommand(raw: Record<string, unknown>, actor: Actor) {
       if (destination === base.branch) invalid("Pilih center tujuan lain.");
       return {...base, action:"archive" as const, destination, ...(raw.moveOpen===true ? {moveOpen:true} : {})};
     }
-    case "assign": return {...base,action:"assign" as const,userId:identifier(raw.userId)};
     case "snapshot": return {...base,action:"snapshot" as const,data:snapshot(raw)};
     case "filamentOpening": {
       const day = String(raw.day);

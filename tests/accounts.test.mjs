@@ -53,6 +53,7 @@ const request = (path, method="GET", body, headers={}) => new Request(origin+pat
 const context = id => ({params:Promise.resolve({id})});
 async function owner() { await accounts.bootstrapOwner({name:"Owner",email:"owner@tidigo.test",password,setupToken:env.AUTH_SETUP_TOKEN}); return accounts.signInPassword("owner@tidigo.test",password); }
 async function addUser(owner, email="coach@tidigo.test",role="COACH") { const user=await accounts.createUser(accounts.parseUser({email,name:email.split("@")[0],role,password:temporary}),owner); return (await accounts.changePassword(user,temporary,password)).user; }
+const access = (actor, userId, home, centers=[]) => { const lib=load("center-access"); return lib.saveCoachAccess(lib.coachAccess({userId,home,centers}),actor); };
 async function login(email) { const result=await accounts.signInPassword(email,password); jar.set(auth.sessionCookie,result.token); return result; }
 async function stock(actor) { return inventory.createInventoryItem({code:`FLM-${nodeCrypto.randomUUID().slice(0,8).toUpperCase()}`,product:"PLA Basic",material:"PLA",color:"Black",packagingType:"WITH_SPOOL",remainingGrams:1000,status:"AVAILABLE",unitCost:125000,supplier:"Test supplier"},actor); }
 
@@ -63,7 +64,7 @@ test("center stock reconciles a historical delivery once and protects counts dur
   const branch="CENTER TEST", id=()=>nodeCrypto.randomUUID();
   const write=(action,data={},actor=admin)=>saveCenter(centerCommand({id:id(),branch,action,...data},actor),actor);
   await write("create");
-  await write("assign",{userId:coach.id});
+  await access(admin,coach.id,branch);
   assert.equal((await centerDirectory(coach)).branches[0].name,branch);
   await assert.rejects(centerDetail(branch,other),/CENTER_ACCESS/);
   const doc={day:"2026-12-09",deliveryDay:"2026-12-08",accessories:[{label:"Part A",physical:12,delivery:8}],spools:[{brand:"Test",color:"Black",grams:250}]};
@@ -114,7 +115,7 @@ test("class needs share one stock between Workshop and Reguler without changing 
   const coach=await addUser(admin,"kebutuhan@tidigo.test");
   const post=(action,data={},actor=admin)=>saveCenter(centerCommand({id:id(),branch,action,...data},actor),actor);
   const read=async()=>Object.fromEntries(classNeeds(await centerDetail(branch,admin)).map(r=>[r.kind+":"+r.key,r]));
-  await post("create"); await post("assign",{userId:coach.id});
+  await post("create"); await access(admin,coach.id,branch);
   await post("manageItem",{mode:"add",kind:"accessory",label:"NFC",quantity:10});
   for(const [label,quantity] of [["Elegoo",900],["Indocart",200]]) await post("manageItem",{mode:"add",kind:"manual",label,color:"Hitam",quantity});
   let rows=await read();
@@ -146,6 +147,61 @@ test("class needs share one stock between Workshop and Reguler without changing 
   await edit("remove","chip nfc","Chip NFC",7);
   await post("need",{kind:"accessory",label:"Dowel",remove:true});
   assert.deepEqual(Object.keys(await read()),["filament:hitam"]);
+});
+
+test("coaches are grouped by home center and only open the centers they were given", async () => {
+  const admin=(await owner()).user, coach=await addUser(admin), free=await addUser(admin,"bebas@tidigo.test"), id=nodeCrypto.randomUUID;
+  const [home,extra,closed]=["ZZ UTAMA","AA TAMBAHAN","CENTER TERTUTUP"];
+  const {saveCenter,centerDetail,centerDirectory}=load("center-db"), {centerCommand}=load("center-input"), {readPrinting,writePrinting}=load("printing-db");
+  const api=(name,method,query="",body)=>load(`src/app/api/v1/${name}/route.ts`)[method](request(`/api/v1/${name}${query}`,method,body));
+  const at=branch=>"?branch="+encodeURIComponent(branch);
+  for(const branch of [home,extra,closed]) {
+    await saveCenter(centerCommand({id:id(),branch,action:"create"},admin),admin);
+    await saveCenter(centerCommand({id:id(),branch,action:"manageItem",mode:"add",kind:"accessory",label:"NFC",quantity:9},admin),admin);
+  }
+  await login(coach.email);
+  assert.equal((await api("centers","PUT","",{userId:coach.id,home:closed,centers:[]})).status,403,"coach tidak bisa mengatur aksesnya sendiri");
+  assert.equal((await api("accessories","GET")).status,403);
+  await login("owner@tidigo.test");
+  assert.equal((await api("centers","PUT","",{userId:coach.id,home,centers:[extra,home,extra]})).status,200);
+  assert.equal((await api("centers","PUT","",{userId:coach.id,home:null,centers:[extra]})).status,400);
+  assert.equal((await api("centers","PUT","",{userId:coach.id,home,centers:["TIDAK ADA"]})).status,409);
+  assert.equal((await api("centers","PUT","",{userId:admin.id,home,centers:[]})).status,409);
+  const people=(await centerDirectory(admin)).coaches;
+  assert.deepEqual(Array.from(people,c=>[c.name,c.branch,Array.from(c.centers)]),[["bebas",null,[]],["coach",home,[extra]]]);
+  assert.ok((await load("audit-db").listAuditEvents()).some(e=>e.action==="COACH_ACCESS_UPDATED" && e.entityId===coach.id && e.after.home===home));
+
+  assert.deepEqual(Array.from((await centerDirectory(coach)).branches,b=>b.name),[home,extra],"center utama terbuka pertama");
+  const use=branch=>saveCenter(centerCommand({id:id(),branch,action:"use",label:"NFC",reason:"REGULAR",quantity:1,note:"Kelas Senin"},coach),coach);
+  await use(home); await use(extra);
+  assert.equal((await centerDetail(extra,coach)).stock[0].quantity,8);
+  await assert.rejects(use(closed),/CENTER_ACCESS/); await assert.rejects(centerDetail(closed,coach),/CENTER_ACCESS/);
+  const board=await readPrinting(coach,null);
+  assert.equal(board.branch,home); assert.deepEqual(Array.from(board.centers,c=>c.name),[extra,home]);
+  await assert.rejects(readPrinting(coach,closed),/tidak tersedia/);
+  await assert.rejects(writePrinting(coach,{id:id(),branch:closed,revision:0,action:"plate",printerId:id(),students:"M",project:"P",minutes:10,afterClass:false,session:"",note:"",ready:Date.now(),classEnd:Date.now()}),/tidak tersedia/);
+
+  await login(coach.email);
+  const own=await (await api("accessories","GET")).json();
+  assert.equal(own.branch,home); assert.deepEqual(own.branches,[extra,home]);
+  assert.equal((await api("accessories","GET",at(closed))).status,403);
+  const damage=branch=>({id:id(),branch,kind:"move",reason:"DAMAGE",label:"NFC",quantity:1,note:"Rusak"});
+  assert.equal((await api("accessories","POST","",damage(extra))).status,201);
+  assert.equal((await api("accessories","POST","",damage(closed))).status,403);
+  const order=branch=>({id:id(),action:"submit",branch,category:"ACCESSORY",label:"NFC",quantity:2,note:"Kelas",neededOn:load("procurement-data").earliestProcurementDate()});
+  assert.equal((await api("procurement","POST","",order(extra))).status,201);
+  assert.equal((await api("procurement","POST","",order(closed))).status,403);
+  assert.equal((await api("procurement","POST","",order("CENTER KARANGAN"))).status,403);
+  assert.equal((await db.query("select 1 from accessory_branches where name='CENTER KARANGAN'")).rows.length,0);
+  let page=await (await api("procurement","GET")).json();
+  assert.deepEqual([page.centers,page.rows.map(r=>r.branch)],[[extra,home],[extra]]);
+
+  await access(admin,coach.id,home);
+  await assert.rejects(use(extra),/CENTER_ACCESS/);
+  page=await (await api("procurement","GET")).json(); assert.deepEqual([page.centers,page.rows],[[home],[]]);
+  await access(admin,coach.id,null);
+  assert.equal((await centerDirectory(coach)).branches.length,0); assert.equal((await centerDirectory(free)).branches.length,0);
+  assert.equal((await centerDirectory(admin)).branches.filter(b=>[home,extra,closed].includes(b.name)).length,3);
 });
 
 test("ring colours are one class need while stock and recap stay per item", async () => {
@@ -191,7 +247,7 @@ test("weekly recap turns remaining stock into class usage once per center and we
   const coach=await addUser(admin,"rekap@tidigo.test"), outsider=await addUser(admin,"luar@tidigo.test");
   const post=(action,data={},actor=admin,key=id())=>saveCenter(centerCommand({id:key,branch,action,...data},actor),actor);
   const read=()=>centerDetail(branch,admin), week=recapWeek().start;
-  await post("create"); await post("assign",{userId:coach.id});
+  await post("create"); await access(admin,coach.id,branch);
   for(const [label,quantity] of [["Switch",40],["Ring",17],["NFC",8],["Tali",4]]) await post("manageItem",{mode:"add",kind:"accessory",label,quantity});
   await post("need",{kind:"accessory",label:"Ring",workshop:5,regular:5});
   await post("low",{key:"nfc"},coach);
@@ -234,7 +290,7 @@ test("unlabelled spools are charged before use with their class", async () => {
   const {saveCenter,centerDetail}=load("center-db"), {centerCommand}=load("center-input");
   const coach=await addUser(admin,"gulungan@tidigo.test");
   const post=(action,data={},actor=admin)=>saveCenter(centerCommand({id:id(),branch,action,...data},actor),actor);
-  await post("create"); await post("assign",{userId:coach.id});
+  await post("create"); await access(admin,coach.id,branch);
   await post("filamentOpening",{day:"2026-12-09",spools:[{brand:"Elegoo",color:"Hitam",grams:900},{brand:"Elegoo",color:"Biru",grams:100.5}]});
   const use=(row,color,book,grams,purpose)=>({row,brand:"Elegoo",color,book,grams,purpose,note:"Sesi 4"});
   await post("spool",use(1,"Hitam",900,40.25,"WORKSHOP"),coach);
@@ -328,7 +384,7 @@ test("center products keep separate balances, reviewed counts and idempotent pro
   const branch="PRODUCT CENTER A", other="PRODUCT CENTER B", label="Training Kit", uuid=()=>nodeCrypto.randomUUID();
   const post=(action, fields={}, actor=admin) => saveCenter(centerCommand({id:uuid(),branch,action,...fields},actor),actor);
   const move=(reason,quantity,fields={},actor=admin)=>post("product",{label,reason,quantity,note:"Kegiatan center",...fields},actor);
-  await post("create"); await post("create",{branch:other}); await post("assign",{userId:coach.id});
+  await post("create"); await post("create",{branch:other}); await access(admin,coach.id,branch);
   const first=uuid();
   await move("PRODUCT_OPEN",7,{id:first}); await move("PRODUCT_OPEN",7,{id:first});
   await assert.rejects(move("PRODUCT_OPEN",3),/PRODUCT_ALREADY_OPEN/);
@@ -430,6 +486,8 @@ test("accessory requests, partial deliveries, physical counts, reports and coach
   assert.equal((await send(setup)).status, 201);
   const originalReport = (await state()).report;
   await login(coach.email);
+  assert.equal((await send({ kind: "move", reason: "DAMAGE", label: "Ring · Pink", quantity: 1, note: "Tanpa akses" })).status, 403);
+  await access(admin.user, coach.id, "Cabang Uji");
   assert.equal((await send({ ...setup, branch: "Lainnya" })).status, 403);
   assert.equal((await send({ kind: "move", reason: "IN", label: "Ring · Biru", quantity: 2, note: "Barang datang" })).status, 403);
   const need = { id: nodeCrypto.randomUUID(), kind: "need", label: "Ring · Biru", quantity: 4, note: "Pengambilan menunggu warna biru", neededOn: load("procurement-data").earliestProcurementDate() };
@@ -483,6 +541,7 @@ test("both request routes require H-14, roll back rejected submissions and accep
   const send = (api, body) => load(`src/app/api/v1/${api}/route.ts`).POST(request(`/api/v1/${api}`, "POST", { branch, ...body }));
   assert.equal((await send("accessories", { id: nodeCrypto.randomUUID(), kind: "setup", items: [{ label: "Pengait uji", quantity: 0 }], report: { longCount: null, shortCount: null, note: "" } })).status, 201);
   const coach = await addUser(root.user);
+  await access(root.user, coach.id, branch);
   await login(coach.email);
   const { rows: [dates] } = await db.query("select (d + 13)::text as early, (d + 14)::text as allowed from (select (now() at time zone 'Asia/Jakarta')::date as d) calendar");
   for (const api of ["procurement", "accessories"]) {
@@ -512,6 +571,8 @@ test("procurement follows center approval, dispatch and partial receipt with one
   const stock = async () => (await accessories.GET(request("/api/v1/accessories?branch=" + encodeURIComponent(branch)))).json();
   const acc = (body) => accessories.POST(request("/api/v1/accessories", "POST", { id: nodeCrypto.randomUUID(), branch, ...body }));
   assert.equal((await route.GET(request(path))).status, 401);
+  await load("center-db").saveCenter(load("center-input").centerCommand({ id: nodeCrypto.randomUUID(), branch, action: "create" }, root.user), root.user);
+  for (const member of [coach, other]) await access(root.user, member.id, branch);
   await login(coach.email);
   const id = nodeCrypto.randomUUID();
   const order = { id, action: "submit", branch: "center  uji pengadaan", category: "ACCESSORY", label: "Pengait biru", quantity: 5, note: "Proyek uji A", neededOn: load("procurement-data").earliestProcurementDate() };
@@ -854,7 +915,7 @@ test("Printing Hub API enforces branch, role, server start, idempotency and hist
   const {saveCenter}=load("center-db"), {centerCommand}=load("center-input");
   const center=(action,data={})=>saveCenter(centerCommand({id:id(),branch,action,...data},admin),admin);
   await center("create");
-  await center("assign",{userId:coach.id});
+  await access(admin,coach.id,branch);
   const api=load("src/app/api/v1/printing/route.ts");
   const read=async()=>api.GET(request(url+"?branch="+encodeURIComponent(branch)));
   const post=async(revision,action,body={},status=200)=>{
@@ -956,7 +1017,7 @@ test("School ERP saves editable sessions, grouped plates, individual QC and hand
   const {saveCenter}=load("center-db"), {centerCommand}=load("center-input");
   const id=()=>nodeCrypto.randomUUID(),branch="TEST SCHOOL",url="/api/v1/printing";
   const center=(action,data={})=>saveCenter(centerCommand({id:id(),branch,action,...data},admin),admin);
-  await center("create");await center("assign",{userId:coach.id});
+  await center("create");await access(admin,coach.id,branch);
   const api=load("src/app/api/v1/printing/route.ts"), {defaults}=load("printing-school");
   const read=async()=>(await api.GET(request(url+"?branch="+encodeURIComponent(branch)))).json();
   let rev=0;
@@ -1029,7 +1090,7 @@ test("Coach quick recap saves one folder, supports late files and never reproces
  const {saveCenter}=load("center-db"),{centerCommand}=load("center-input");
  const branch="QUICK TEST",id=()=>nodeCrypto.randomUUID();
  const setup=(action,data={})=>saveCenter(centerCommand({id:id(),branch,action,...data},admin),admin);
- await setup("create");await setup("assign",{userId:coach.id});
+ await setup("create");await access(admin,coach.id,branch);
  const {writePrinting,readPrinting}=load("printing-db");
  const save=(revision,data)=>writePrinting(coach,{id:id(),branch,revision,...data});
  const target=id(),start=Date.parse("2027-01-11T09:00+07:00");

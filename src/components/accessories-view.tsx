@@ -55,7 +55,7 @@ function StockHistory({ state, manager, filter, changeFilter }: { state: Accesso
 export default function AccessoriesView() {
   const { user } = useAuth();
   const manager = !!user && isStaff(user);
-  const [branch, setBranch] = useState("BSD 2");
+  const [picked, setBranch] = useState(manager ? "BSD 2" : "");
   const [choices, setChoices] = useState<string[]>([]);
   const [adding, setAdding] = useState(false), [newBranch, setNewBranch] = useState("");
   const [period, setPeriod] = useState<Period>(() => ({ from: jakartaDay(), to: jakartaDay() }));
@@ -67,7 +67,9 @@ export default function AccessoriesView() {
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
   const pending = useRef<{ fingerprint: string; id: string } | null>(null);
-  const query = new URLSearchParams({ branch, ...period }).toString();
+  // Coach mulai dari center utamanya, yang ditentukan server.
+  const branch = picked || loaded?.data?.branch || "";
+  const query = new URLSearchParams({ ...(picked && { branch: picked }), ...period }).toString();
   const key = `${query}&revision=${revision}`;
   const state = loaded?.key === key ? loaded.data : undefined;
   const readError = loaded?.key === key ? loaded.error : "";
@@ -128,7 +130,7 @@ export default function AccessoriesView() {
     <div className="module-heading"><div><h1>Stok aksesori</h1><p>Pemakaian, saldo, dan kebutuhan barang workshop per cabang.</p></div>
       <div className="acc-tools"><label className="acc-branch"><MapPin size={17} /><span>Cabang</span><select value={branch} disabled={busy}
         onChange={e => e.target.value === "" ? setAdding(true) : selectBranch(e.target.value)}>
-        {[...new Set([branch, ...choices])].sort().map(name => <option key={name}>{name}</option>)}{manager && <option value="">Tambah cabang…</option>}
+        {[...new Set([branch, ...choices])].filter(Boolean).sort().map(name => <option key={name}>{name}</option>)}{manager && <option value="">Tambah cabang…</option>}
       </select></label><button className="acc-icon" onClick={refresh} disabled={busy} aria-label="Muat ulang data"><RefreshCw size={17} /></button></div>
     </div>
     {adding && <form className="acc-panel acc-period" onSubmit={e => { e.preventDefault(); const value = newBranch.trim().replace(/\s+/g, " ").toUpperCase(); if (value) selectBranch(value); }}>

@@ -17,11 +17,10 @@ export async function readPrinting(actor: Actor, selected: string | null): Promi
   // Select the authorized branch and its data in one database snapshot.
   const [row] = await sql`with allowed as (
     select b.name, b.display_name as "displayName" from accessory_branches b
-    where not b.archived and (${isStaff(actor)} or exists(
-      select 1 from center_coaches c where c.branch=b.name and c.user_id=${actor.id}))
+    where not b.archived and (${isStaff(actor)} or tidigo_coach_center(${actor.id},b.name))
   ), chosen as (
     select name from allowed where ${requested}::text is null or name=${requested}
-    order by name limit 1
+    order by exists(select 1 from center_coaches c where c.branch=allowed.name and c.user_id=${actor.id}) desc, name limit 1
   )
   select (select jsonb_agg(a order by a.name) from allowed a) centers,
     (select name from chosen) branch,
@@ -47,8 +46,7 @@ export async function writePrinting(actor: Actor, raw: Record<string, unknown>) 
     exists(select 1 from audit_events where id=${id} and actor_user_id=${actor.id}
       and entity_type='printing' and after_data->>'digest'=${digest}) as replay
     from accessory_branches b left join printing_boards p on p.branch=b.name where b.name=${branch}
-    and not b.archived and (${isStaff(actor)} or exists(
-      select 1 from center_coaches c where c.branch=b.name and c.user_id=${actor.id}))`;
+    and not b.archived and (${isStaff(actor)} or tidigo_coach_center(${actor.id},b.name))`;
   if (!row) throw denied();
   if (row.replay) return;
   if (row.revision !== revision) throw stale();
@@ -59,7 +57,7 @@ export async function writePrinting(actor: Actor, raw: Record<string, unknown>) 
   const queries = [
     sql`select pg_advisory_xact_lock(hashtext(${branch}))`,
     sql`select tidigo_center_assert(exists(select 1 from accessory_branches where name=${branch} and not archived for share)
-      and (${isStaff(actor)} or exists(select 1 from center_coaches where branch=${branch} and user_id=${actor.id} for share)), 'CENTER_ACCESS')`,
+      and (${isStaff(actor)} or tidigo_coach_center(${actor.id},${branch})), 'CENTER_ACCESS')`,
     sql`insert into printing_boards(branch) values(${branch}) on conflict do nothing`,
     sql`with changed as (update printing_boards set revision=revision+1, data=${JSON.stringify(board)}::jsonb
       where branch=${branch} and revision=${revision} returning branch)

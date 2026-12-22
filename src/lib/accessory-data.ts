@@ -19,7 +19,7 @@ export type StockLine = { label: string; quantity: number };
 export type LedgerLine = { id: string; at: string; label: string; reason: Reason; delta: number; after: number; actor: string; note: string };
 export type SupplyRequest = StockLine & { id: string; at: string; received: number; actor: string; note: string; status: ProcurementStatus };
 export type AccessoryState = {
-  branches: string[]; ready: boolean; stock: StockLine[]; ledger: LedgerLine[]; needs: SupplyRequest[];
+  branch: string; branches: string[]; ready: boolean; stock: StockLine[]; ledger: LedgerLine[]; needs: SupplyRequest[];
   report: (BranchReport & { at: string; actor: string; id: string }) | null;
 };
 

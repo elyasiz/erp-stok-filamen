@@ -1,5 +1,6 @@
 import "server-only";
 import { accessoryCommandIsReplay } from "./accessory-db";
+import { requireCenter } from "./center-access";
 import { ensureCenterSchema } from "./center-schema";
 import { ensureProductSchema } from "./center-products";
 import { AccessoryError } from "./accessory-input";
@@ -52,7 +53,8 @@ async function ensureProcurementSchema() {
 export async function saveProcurement(command: ProcurementCommand, actor: Actor) {
   await ensureProcurementSchema();
   const sql = accountSql();
-  if (command.action === "receive") await ensureCenterSchema();
+  await ensureCenterSchema();
+  if (command.action === "submit") await requireCenter(actor, command.branch);
   const { id, action } = command;
   const payload = JSON.stringify({ kind: "procurement", ...command });
   const staff = isStaff(actor);
@@ -71,7 +73,7 @@ export async function saveProcurement(command: ProcurementCommand, actor: Actor)
     queries.push(
       sql`insert into accessory_commands(id,branch,actor_id,actor_name,payload)
         select ${id},branch,${actor.id},${actor.name},${payload}::jsonb from tidigo_procurement_requests
-        where id=${command.requestId}::uuid and (${staff} or actor_id=${actor.id})`,
+        where id=${command.requestId}::uuid and (${staff} or (actor_id=${actor.id} and tidigo_coach_center(${actor.id},branch)))`,
       sql`select tidigo_procurement_change(${id},${command.requestId},${action},${actor.id},${staff},${command.quantity},${command.note})`,
     );
     if (command.action === "receive") queries.push(sql`select tidigo_receive_spools(${id},${command.requestId}::uuid,${command.quantity}::int,
@@ -97,12 +99,13 @@ export async function saveProcurement(command: ProcurementCommand, actor: Actor)
 const pageSize = 30;
 export async function getProcurement(filter: ReturnType<typeof procurementFilter>, actor: Actor): Promise<ProcurementPage> {
   await ensureProcurementSchema();
+  await ensureCenterSchema();
   const sql = accountSql();
   const staff = isStaff(actor);
   const [centers, requests] = await sql.transaction([
-    sql`select name from accessory_branches where not archived order by name`,
+    sql`select name from accessory_branches where not archived and (${staff} or tidigo_coach_center(${actor.id},name)) order by name`,
     sql`with page as (
-      select * from tidigo_procurement_requests where (${staff} or actor_id=${actor.id})
+      select * from tidigo_procurement_requests where (${staff} or (actor_id=${actor.id} and tidigo_coach_center(${actor.id},branch)))
         and (${filter.branch}::text is null or branch=${filter.branch})
         and (${filter.status}::text is null or status=${filter.status} or (${filter.status}::text='IN_TRANSIT' and status in ('SENT','PARTIAL')))
         and (${filter.before}::bigint is null or seq<${filter.before}::bigint)

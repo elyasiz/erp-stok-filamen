@@ -17,6 +17,10 @@ export function ensureCenterSchema() {
       sql`select pg_advisory_xact_lock(13826410)`,
       sql`insert into accessory_branches(name) values ('BSD 2') on conflict do nothing`,
       sql`create table if not exists center_coaches (user_id uuid primary key references app_users, branch text not null references accessory_branches)`,
+      sql`create table if not exists center_access (user_id uuid not null references app_users, branch text not null references accessory_branches, primary key (user_id, branch))`,
+      sql`create or replace function tidigo_coach_center(p_user uuid, p_branch text) returns boolean language sql stable as $$
+        select exists(select 1 from center_coaches where user_id=p_user and branch=p_branch)
+          or exists(select 1 from center_access where user_id=p_user and branch=p_branch) $$`,
       sql`create table if not exists printing_boards (
         branch text primary key references accessory_branches, revision integer not null default 0,
         data jsonb not null default '{"printers":[],"jobs":[]}'::jsonb)`,

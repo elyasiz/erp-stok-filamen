@@ -3,6 +3,8 @@ import { accountSql } from "./audit-db";
 import { isStaff, type Actor } from "./account-types";
 import type { AccessoryState, BranchReport } from "./accessory-data";
 import { AccessoryError, type AccessoryCommand } from "./accessory-input";
+import { requireCenter } from "./center-access";
+import { ensureCenterSchema } from "./center-schema";
 import { procurementDateMessage, procurementLeadDays } from "./procurement-data";
 
 let schema: Promise<void> | null = null;
@@ -111,6 +113,7 @@ export async function accessoryCommandIsReplay(id: string, actor: Actor, payload
 
 export async function saveAccessory(command: AccessoryCommand, actor: Actor) {
   await ensureAccessorySchema();
+  await requireCenter(actor, command.branch);
   const sql = accountSql();
   const { id, branch, kind } = command;
   const payload = JSON.stringify(command);
@@ -152,11 +155,12 @@ export async function saveAccessory(command: AccessoryCommand, actor: Actor) {
 
 export async function getAccessoryState(branch: string, period: { from: string; to: string }, actor: Actor): Promise<AccessoryState> {
   await ensureAccessorySchema();
+  await ensureCenterSchema(); await requireCenter(actor, branch);
   const sql = accountSql();
   const staff = isStaff(actor);
   const [branches, stock, ledger, needs, reports] = await sql.transaction([
     sql`select name, exists(select 1 from accessory_commands c where c.branch=b.name and c.payload->>'kind'='setup') as ready
-      from accessory_branches b where not b.archived order by name`,
+      from accessory_branches b where not b.archived and (${staff} or tidigo_coach_center(${actor.id},b.name)) order by name`,
     sql`select label,quantity from accessory_balances where branch=${branch} and not archived order by label`,
     sql`select l.id::text,l.reason,l.delta,l.balance_after as after,l.note,b.label,c.at,c.actor_name as actor
       from accessory_ledger l join accessory_commands c on c.id=l.command_id
@@ -173,7 +177,7 @@ export async function getAccessoryState(branch: string, period: { from: string; 
   ], { isolationLevel: "RepeatableRead", readOnly: true });
   const names = branches.map(row => String(row.name));
   const report = reports[0];
-  return { branches: names, ready: branches.some(row => row.name === branch && row.ready),
+  return { branch, branches: names, ready: branches.some(row => row.name === branch && row.ready),
     stock: stock.map(row => ({ label: row.label, quantity: row.quantity })),
     ledger: ledger.map(row => ({ id: row.id, at: new Date(row.at).toISOString(), label: row.label, reason: row.reason, delta: row.delta, after: row.after, actor: row.actor, note: row.note })),
     needs: needs.map(row => ({ id: row.id, at: new Date(row.at).toISOString(), label: row.label, quantity: row.quantity, received: row.received, status: row.status, actor: row.actor, note: row.note })),
