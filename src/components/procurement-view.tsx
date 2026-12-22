@@ -11,6 +11,7 @@ import { formatDate } from "./report-state";
 import "./accessories.css";
 import "./procurement.css";
 
+export type RequestItem = { category: Category; label: string };
 type FormValues = Record<string, string | number>;
 type Save = (values: FormValues) => Promise<void>;
 type NextAction = "approve" | "reject" | "ship" | "receive";
@@ -18,8 +19,8 @@ const buttons: Record<NextAction, string> = { approve: "Setujui", reject: "Tolak
 const confirmations: Record<NextAction, string> = { approve: "Simpan persetujuan", reject: "Simpan penolakan", ship: "Simpan pengiriman", receive: "Simpan penerimaan" };
 const number = new Intl.NumberFormat("id-ID");
 
-function RequestForm({ centers, center, fixed, busy, onClose, save }: { fixed?: boolean; centers: string[]; center: string; busy: boolean; onClose: () => void; save: Save }) {
-  const [category, setCategory] = useState<Category>("ACCESSORY");
+function RequestForm({ centers, center, fixed, item, busy, onClose, save }: { fixed?: boolean; item?: RequestItem; centers: string[]; center: string; busy: boolean; onClose: () => void; save: Save }) {
+  const [category, setCategory] = useState<Category>(item?.category ?? "ACCESSORY");
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -35,7 +36,7 @@ function RequestForm({ centers, center, fixed, busy, onClose, save }: { fixed?: 
         <label>Kategori barang<select value={category} onChange={e => setCategory(e.target.value as Category)}>
           {Object.entries(categoryLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
       </div>
-      <label>Nama barang dan varian<input name="label" required maxLength={90} list={category === "ACCESSORY" ? "proc-accessories" : undefined}
+      <label>Nama barang dan varian<input name="label" required maxLength={90} defaultValue={item?.label} list={category === "ACCESSORY" ? "proc-accessories" : undefined}
         placeholder={category === "ACCESSORY" ? "Misalnya ring besi biru atau NFC" : category === "FILAMENT" ? "Misalnya PLA Basic biru 1 kg" : category === "PRODUCT" ? "Nama produk TIDIGO dan variannya" : "Misalnya kotak penyimpanan ukuran M"} /></label>
       <datalist id="proc-accessories">{initialCatalog.map(item => <option key={item} value={item} />)}</datalist>
       <div className="acc-columns">
@@ -89,7 +90,7 @@ function RequestDetail({ row, manager, busy, save, onOpenReceipts }: { row: Proc
   </div>;
 }
 
-export default function ProcurementView({ onOpenReceipts, fixedCenter, initialAction, onChanged }: { onOpenReceipts: () => void; fixedCenter?: string; initialAction?: "submit" | "receive"; onChanged?: () => void }) {
+export default function ProcurementView({ onOpenReceipts, fixedCenter, initialAction, initialItem, onChanged }: { initialItem?: RequestItem; onOpenReceipts: () => void; fixedCenter?: string; initialAction?: "submit" | "receive"; onChanged?: () => void }) {
   const { user } = useAuth();
   const manager = Boolean(user && isStaff(user));
   const [center, setCenter] = useState(fixedCenter ?? ""), [status, setStatus] = useState(initialAction === "receive" ? "IN_TRANSIT" : "");
@@ -148,7 +149,7 @@ export default function ProcurementView({ onOpenReceipts, fixedCenter, initialAc
       {!form && <button className="button primary" disabled={busy} onClick={() => { setForm(true); setExpanded(""); setError(""); setNotice(""); }}><Plus size={17} />Ajukan barang</button>}</div>
     {notice && <div role="status" className="acc-message">{notice}</div>}
     {error && <div role="alert" className="acc-message acc-error">{error}</div>}
-    {form && <RequestForm fixed={!!fixedCenter} centers={centers} center={center} busy={busy} save={save} onClose={() => { setForm(false); setError(""); }} />}
+    {form && <RequestForm item={initialItem} fixed={!!fixedCenter} centers={centers} center={center} busy={busy} save={save} onClose={() => { setForm(false); setError(""); }} />}
     <section className="acc-panel">
       <div className="acc-section-head"><h2>{manager ? "Daftar pengajuan" : "Pengajuan saya"}</h2>
         <button type="button" disabled={busy} className="acc-icon" onClick={() => { setRevision(v => v + 1); setError(""); }} aria-label="Muat ulang daftar"><RefreshCw size={17} /></button></div>

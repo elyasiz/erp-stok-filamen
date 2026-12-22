@@ -29,6 +29,11 @@ export function ensureCenterSchema() {
       sql`create table if not exists center_counts (id uuid primary key references center_commands, kind text not null, item_key text not null, label text not null, book numeric not null, physical numeric not null check(physical>=0), state text not null default 'PENDING', review_id uuid references center_commands)`,
       sql`create table if not exists center_gram_history (id bigserial primary key, branch text not null, item_id uuid not null, label text not null, delta numeric not null, balance numeric not null, at timestamptz not null default now())`,
       sql`create index if not exists center_grams_date on center_gram_history(branch,at desc)`,
+      sql`create table if not exists center_needs (
+        branch text not null references accessory_branches, kind text not null check (kind in ('accessory','filament')),
+        item_key text not null, label text not null,
+        workshop integer check (workshop >= 0), regular integer check (regular >= 0),
+        primary key (branch, kind, item_key), check (workshop is not null or regular is not null))`,
       sql`create or replace function tidigo_center_grams() returns trigger language plpgsql as $$
         begin
           insert into center_gram_history(branch,item_id,label,delta,balance) select branch,old.id,old.code,

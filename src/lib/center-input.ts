@@ -63,6 +63,14 @@ export function centerCommand(raw: Record<string, unknown>, actor: Actor) {
         color:filament && raw.mode!=="remove" ? field(raw.color,"warna",60) : "",
         quantity:raw.mode==="remove" ? 0 : quantity(raw.quantity), day:jakartaDay()};
     }
+    case "need": {
+      if (raw.kind !== "accessory" && raw.kind !== "filament") invalid("Pilih perlengkapan atau filamen.");
+      const label = raw.kind === "filament" ? field(raw.label,"warna",60).replace(/\s+/g," ") : itemLabel(raw.label);
+      const workshop = raw.workshop == null ? null : amount(raw.workshop,0,"kebutuhan Workshop");
+      const regular = raw.regular == null ? null : amount(raw.regular,0,"kebutuhan Reguler");
+      if (raw.remove !== true && workshop === null && regular === null) invalid("Pilih Workshop, Reguler, atau keduanya.");
+      return {...base,action:"need" as const,kind:raw.kind as "accessory"|"filament",label,workshop,regular,remove:raw.remove===true};
+    }
     case "create": return {...base,action:"create" as const};
     case "rename": return {...base, action:"rename" as const, label:field(raw.label,"nama center",60)};
     case "archive": {

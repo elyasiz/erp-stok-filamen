@@ -29,7 +29,7 @@ export async function centerDirectory(actor: Actor): Promise<Directory> {
 export async function centerDetail(branch:string,actor:Actor):Promise<CenterDetail> {
   await ensureCenterSchema();
   const sql=accountSql();
-  const [,stock,counts,history,info,linked]=await sql.transaction([
+  const [,stock,counts,history,info,linked,needs]=await sql.transaction([
     sql`select tidigo_center_assert(exists(select 1 from accessory_branches b where b.name=${branch} and not b.archived and
       (${isStaff(actor)} or exists(select 1 from center_coaches c where c.branch=b.name and c.user_id=${actor.id}))),'CENTER_ACCESS')`,
     sql`select 'accessory' kind,item_key key,label,'' code,'' color,quantity::float8 quantity,'' status from accessory_balances where branch=${branch} and not archived
@@ -57,9 +57,10 @@ export async function centerDetail(branch:string,actor:Actor):Promise<CenterDeta
     sql`select (select count(*)::int from tidigo_procurement_requests where branch=${branch} and status in ('SENT','PARTIAL')) shipping,
       exists(select 1 from accessory_commands where branch=${branch} and payload->>'kind'='setup') ready,
       (select data from center_openings where branch=${branch}) snapshot`,
-    sql`select source_row from center_spools where branch=${branch} and source_row is not null`
+    sql`select source_row from center_spools where branch=${branch} and source_row is not null`,
+    sql`select kind,item_key key,label,workshop,regular from center_needs where branch=${branch}`
   ],{isolationLevel:"RepeatableRead",readOnly:true});
-  return {stock:stock as CenterStock[],counts:counts as CenterCount[],history:history as CenterEvent[],ready:info[0].ready,shipping:info[0].shipping,snapshot:info[0].snapshot,linkedRows:linked.map(r=>r.source_row)};
+  return {stock:stock as CenterStock[],counts:counts as CenterCount[],history:history as CenterEvent[],ready:info[0].ready,shipping:info[0].shipping,snapshot:info[0].snapshot,linkedRows:linked.map(r=>r.source_row),needs:needs as CenterDetail["needs"]};
 }
 
 export async function saveCenter(cmd:ReturnType<typeof centerCommand>,actor:Actor) {
@@ -104,7 +105,23 @@ export async function saveCenter(cmd:ReturnType<typeof centerCommand>,actor:Acto
       and stage<>'REJECTED' and received<quantity),'CENTER_PENDING')`,
       sql`update accessory_branches set archived=true where name=${branch}`);
   }
-  if (cmd.action==="manageItem") q.push(sql`select tidigo_manage_center_item(${id})`);
+  if (cmd.action==="manageItem") {
+    q.push(sql`select tidigo_manage_center_item(${id})`);
+    // Kebutuhan kelas mengikuti nama barang yang diganti, dan dilepas saat barang dihapus.
+    if (cmd.kind==="accessory" && cmd.previous && cmd.previous.key!==cmd.label.toLowerCase()) {
+      const oldKey=cmd.previous.key, newKey=cmd.label.toLowerCase();
+      q.push(sql`delete from center_needs where branch=${branch} and kind='accessory' and item_key=${oldKey}
+          and (${cmd.mode}='remove' or exists(select 1 from center_needs where branch=${branch} and kind='accessory' and item_key=${newKey}))`,
+        sql`update center_needs set item_key=${newKey},label=${cmd.label} where branch=${branch} and kind='accessory' and item_key=${oldKey}`);
+    }
+  }
+  if (cmd.action==="need") {
+    const itemKey=cmd.label.toLowerCase();
+    q.push(cmd.remove ? sql`delete from center_needs where branch=${branch} and kind=${cmd.kind} and item_key=${itemKey}`
+      : sql`insert into center_needs(branch,kind,item_key,label,workshop,regular)
+        values(${branch},${cmd.kind},${itemKey},${cmd.label},${cmd.workshop}::int,${cmd.regular}::int)
+        on conflict(branch,kind,item_key) do update set label=excluded.label,workshop=excluded.workshop,regular=excluded.regular`);
+  }
   if(cmd.action==="use") q.push(sql`insert into accessory_commands(id,branch,actor_id,actor_name,payload) values(${id},${branch},${actor.id},${actor.name},${data}::jsonb)`,
     sql`select tidigo_accessory_post(${id},${branch},${cmd.label},${cmd.reason},${cmd.quantity},${cmd.note},null,null)`);
   if(cmd.action==="assign") q.push(sql`select tidigo_center_assert(exists(select 1 from app_users where id=${cmd.userId} and role='COACH' and status='ACTIVE'),'CENTER_COACH')`,

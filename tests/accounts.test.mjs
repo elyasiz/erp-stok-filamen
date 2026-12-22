@@ -108,6 +108,46 @@ test("center stock reconciles a historical delivery once and protects counts dur
   assert.equal(state.counts.filter(c=>c.state==="APPROVED").length,2);
 });
 
+test("class needs share one stock between Workshop and Reguler without changing balances", async () => {
+  const session=await owner(), admin=session.user, branch="CENTER KEBUTUHAN", id=nodeCrypto.randomUUID;
+  const {saveCenter,centerDetail}=load("center-db"), {centerCommand}=load("center-input"), {classNeeds}=load("center-data");
+  const coach=await addUser(admin,"kebutuhan@tidigo.test");
+  const post=(action,data={},actor=admin)=>saveCenter(centerCommand({id:id(),branch,action,...data},actor),actor);
+  const read=async()=>Object.fromEntries(classNeeds(await centerDetail(branch,admin)).map(r=>[r.kind+":"+r.key,r]));
+  await post("create"); await post("assign",{userId:coach.id});
+  await post("manageItem",{mode:"add",kind:"accessory",label:"NFC",quantity:10});
+  for(const [label,quantity] of [["Elegoo",900],["Indocart",200]]) await post("manageItem",{mode:"add",kind:"manual",label,color:"Hitam",quantity});
+  let rows=await read();
+  assert.deepEqual([rows["accessory:nfc"].workshop,rows["accessory:nfc"].regular,rows["accessory:nfc"].status],[0,null,"UNSET"]);
+  assert.deepEqual([rows["filament:hitam"].stock,rows["filament:hitam"].workshop,rows["filament:hitam"].regular],[1100,0,0]);
+
+  assert.throws(()=>centerCommand({id:id(),branch,action:"need",kind:"accessory",label:"NFC",workshop:1,regular:null},coach),/Admin Stok/);
+  assert.throws(()=>centerCommand({id:id(),branch,action:"need",kind:"accessory",label:"NFC",workshop:null,regular:null},admin),/Pilih Workshop/);
+  assert.throws(()=>centerCommand({id:id(),branch,action:"need",kind:"accessory",label:"NFC",workshop:-1,regular:null},admin),/kebutuhan Workshop/);
+  await post("need",{kind:"accessory",label:"NFC",workshop:8,regular:5});
+  await post("need",{kind:"filament",label:"hitam",workshop:300,regular:500});
+  await post("need",{kind:"accessory",label:"Dowel",workshop:null,regular:20});
+  rows=await read();
+  assert.deepEqual([rows["accessory:nfc"].stock,rows["accessory:nfc"].short,rows["accessory:nfc"].status],[10,3,"SHORT"]);
+  assert.equal(rows["filament:hitam"].status,"ENOUGH");
+  assert.deepEqual([rows["accessory:dowel"].stock,rows["accessory:dowel"].status],[null,"UNLISTED"]);
+
+  await post("use",{label:"NFC",reason:"REGULAR",quantity:2,note:"Kelas Reguler Senin"},coach);
+  await post("use",{label:"NFC",reason:"CLASS8",quantity:1,note:"Workshop Rabu"},coach);
+  const detail=await centerDetail(branch,coach);
+  assert.deepEqual(Array.from(detail.history.filter(h=>h.delta<0),h=>[h.reason,h.delta]),[["CLASS8",-1],["REGULAR",-2]]);
+  assert.equal(detail.stock.find(s=>s.key==="nfc").quantity,7);
+
+  const edit=(mode,key,label,quantity,next)=>post("manageItem",{mode,kind:"accessory",key,oldLabel:label,oldQuantity:quantity,label:next,quantity});
+  await edit("edit","nfc","NFC",7,"Chip NFC");
+  rows=await read();
+  assert.equal(rows["accessory:nfc"],undefined);
+  assert.deepEqual([rows["accessory:chip nfc"].workshop,rows["accessory:chip nfc"].regular,rows["accessory:chip nfc"].short],[8,5,6]);
+  await edit("remove","chip nfc","Chip NFC",7);
+  await post("need",{kind:"accessory",label:"Dowel",remove:true});
+  assert.deepEqual(Object.keys(await read()),["filament:hitam"]);
+});
+
 test("center CRUD handles manual and registered filament, accessories and products", async () => {
   const actor=(await owner()).user, branch="CRUD TEST";
   const {centerCommand}=load("center-input"), {saveCenter,centerDetail,centerDirectory}=load("center-db");
