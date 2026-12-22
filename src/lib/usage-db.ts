@@ -1,3 +1,4 @@
+import { isClassType, type ClassType } from "./usage-kind";
 import "server-only";
 
 import { neon } from "@neondatabase/serverless";
@@ -37,6 +38,7 @@ type NonClassType = (typeof nonClassTypes)[number];
 export type UsageInput = {
   userName: string;
   usageType: UsageType;
+  classType?: ClassType | null;
   nonClassType: NonClassType | null;
   inventoryItemIds: string[];
   activityName?: string;
@@ -53,6 +55,7 @@ type UsageRow = {
   completed_by_name: string | null;
   activity_name: string;
   usage_type: UsageType;
+  class_type: ClassType | null;
   non_class_type: NonClassType | null;
   status: "ACTIVE" | "COMPLETED" | "CANCELLED";
   started_at: string | Date;
@@ -215,6 +218,7 @@ export async function ensureUsageSchema() {
       await sql`alter table usage_sessions add column if not exists completed_by_user_id uuid`;
       await sql`alter table usage_sessions add column if not exists completed_by_name text`;
       await sql`alter table usage_sessions add column if not exists activity_name text not null default ''`;
+      await sql`alter table usage_sessions add column if not exists class_type text check (class_type in ('WORKSHOP', 'REGULAR'))`;
       await sql`alter table usage_session_items add column if not exists measurement_status text not null default 'MEASURED' check (measurement_status in ('MEASURED', 'PENDING'))`;
       await sql`alter table usage_session_items add column if not exists provisional_used_grams numeric(12,2)`;
       await sql`alter table usage_session_items add column if not exists weighed_by_user_id uuid`;
@@ -267,6 +271,7 @@ function mapUsage(row: UsageRow) {
     completedByName: row.completed_by_name,
     activityName: row.activity_name,
     usageType: row.usage_type,
+    classType: row.class_type,
     nonClassType: row.non_class_type,
     status: row.status,
     startedAt: new Date(row.started_at).toISOString(),
@@ -315,6 +320,7 @@ export function parseUsageInput(value: unknown): UsageInput {
   const userName = String(input.userName ?? "").trim();
   const usageType = String(input.usageType ?? "") as UsageType;
   const nonClassType = usageType === "NON_CLASS" ? String(input.nonClassType ?? "") as NonClassType : null;
+  const classType = usageType === "CLASS" && isClassType(input.classType) ? input.classType : null;
   const inventoryItemIds = Array.isArray(input.inventoryItemIds)
     ? input.inventoryItemIds.map((id) => String(id).trim())
     : [];
@@ -330,7 +336,7 @@ export function parseUsageInput(value: unknown): UsageInput {
 
   const activityName = String(input.activityName ?? "").trim();
   if (activityName.length > 160) throw new Error("Nama kelas atau kegiatan maksimal 160 karakter.");
-  return { userName, usageType, nonClassType, inventoryItemIds, activityName };
+  return { userName, usageType, classType, nonClassType, inventoryItemIds, activityName };
 }
 
 export function parseUsageCompletionInput(value: unknown): UsageCompletionInput {
@@ -862,8 +868,8 @@ export async function createUsageSession(input: UsageInput, actor?: Actor) {
       order by inv.id
       for update
     ), new_session as (
-      insert into usage_sessions (id, usage_number, user_name, usage_type, non_class_type, activity_name, borrower_user_id, created_by_user_id, created_by_name)
-      select ${id}, ${number}, ${input.userName}, ${input.usageType}, ${input.nonClassType}, ${input.activityName ?? ""}, ${input.borrowerUserId ?? actor?.id ?? null}, ${actor?.id ?? null}, ${actor?.name ?? null}
+      insert into usage_sessions (id, usage_number, user_name, usage_type, class_type, non_class_type, activity_name, borrower_user_id, created_by_user_id, created_by_name)
+      select ${id}, ${number}, ${input.userName}, ${input.usageType}, ${input.classType ?? null}, ${input.nonClassType}, ${input.activityName ?? ""}, ${input.borrowerUserId ?? actor?.id ?? null}, ${actor?.id ?? null}, ${actor?.name ?? null}
       where (select count(*) from eligible) = ${input.inventoryItemIds.length}
       returning id
     ), session_items as (
@@ -881,7 +887,7 @@ export async function createUsageSession(input: UsageInput, actor?: Actor) {
     , logged as (
       insert into audit_events(id,actor_user_id,actor_name,action,entity_type,entity_id,after_data)
       select ${crypto.randomUUID()},${actor?.id ?? null},${actor?.name ?? input.userName},'USAGE_STARTED','usage',id::text,
-        jsonb_build_object('number',${number}::text,'borrower',${input.userName}::text,'activity',${input.activityName ?? ""}::text,'units',${input.inventoryItemIds.length}::int) from new_session returning id
+        jsonb_build_object('number',${number}::text,'borrower',${input.userName}::text,'activity',${input.activityName ?? ""}::text,'classType',${input.classType ?? null}::text,'units',${input.inventoryItemIds.length}::int) from new_session returning id
     ) select id from new_session
   `;
   if (!rows[0]) throw new Error("UNIT_NOT_AVAILABLE");

@@ -1,5 +1,6 @@
 "use client";
 
+import { classLabel, type ClassType } from "@/lib/usage-kind";
 import {
   AlertCircle,
   Barcode,
@@ -104,6 +105,7 @@ type UsageSessionSummary = {
   number: string;
   userName: string;
   usageType: "CLASS" | "NON_CLASS";
+  classType?: string | null;
   nonClassType: "TRIAL_PRINT" | "SAMPLE" | null;
   status: "ACTIVE";
   startedAt: string;
@@ -415,7 +417,8 @@ function UsageStartView({ onNavigate }: { onNavigate: (view: ViewId) => void }) 
     fetch("/api/v1/users", { cache: "no-store", signal: controller.signal }).then(async response => { const body = await response.json(); if (!response.ok) throw new Error(body.message); setBorrowers(body.users.filter((person: { status?: string }) => !person.status || person.status === "ACTIVE")); }).catch(() => { /* The signed-in account remains available if the team list cannot load. */ });
     return () => controller.abort();
   }, [user]);
-  const [usageType, setUsageType] = useState<"CLASS" | "NON_CLASS">("CLASS");
+  const [purpose, setPurpose] = useState<ClassType | "NON_CLASS" | "">("");
+  const usageType = purpose === "NON_CLASS" ? "NON_CLASS" : "CLASS";
   const [nonClassType, setNonClassType] = useState<"TRIAL_PRINT" | "SAMPLE">("TRIAL_PRINT");
   const [scanned, setScanned] = useState<InventoryItem[]>([]);
   const [code, setCode] = useState("");
@@ -463,6 +466,10 @@ function UsageStartView({ onNavigate }: { onNavigate: (view: ViewId) => void }) 
       setFormError("Scan minimal satu unit filamen sebelum konfirmasi.");
       return;
     }
+    if (!purpose) {
+      setFormError("Pilih Workshop, Reguler, atau Nonkelas.");
+      return;
+    }
     setSaving(true);
     setFormError("");
     try {
@@ -474,6 +481,7 @@ function UsageStartView({ onNavigate }: { onNavigate: (view: ViewId) => void }) 
           borrowerUserId,
           activityName,
           usageType,
+          classType: purpose === "NON_CLASS" ? null : purpose,
           nonClassType: usageType === "NON_CLASS" ? nonClassType : null,
           inventoryItemIds: scanned.map((item) => item.id),
         }),
@@ -499,8 +507,8 @@ function UsageStartView({ onNavigate }: { onNavigate: (view: ViewId) => void }) 
           <label className="stack-field usage-name-field"><span>Nama pengambil *</span>{user && isStaff(user) ? <select value={borrowerUserId} onChange={event => setBorrowerUserId(event.target.value)}>{borrowers.map(person => <option key={person.id} value={person.id}>{person.name}{person.id === user.id ? " (Anda)" : ""}</option>)}</select> : <input value={userName} readOnly />}</label>
           <p className="report-note">Dicatat oleh: {user?.name}</p>
           <label className="stack-field usage-name-field"><span>Nama kelas / kegiatan *</span><input required maxLength={160} value={activityName} onChange={event => setActivityName(event.target.value)} placeholder="Contoh: Workshop 3D Sesi 2 atau Trial keychain" /></label>
-          <div className="segmented"><button className={usageType === "CLASS" ? "active" : ""} onClick={() => setUsageType("CLASS")}>Kelas</button><button className={usageType === "NON_CLASS" ? "active" : ""} onClick={() => setUsageType("NON_CLASS")}>Nonkelas</button></div>
-          {usageType === "NON_CLASS" ? <div className="inline-field"><label><input type="radio" name="nonclass" checked={nonClassType === "TRIAL_PRINT"} onChange={() => setNonClassType("TRIAL_PRINT")} /> Trial Print</label><label><input type="radio" name="nonclass" checked={nonClassType === "SAMPLE"} onChange={() => setNonClassType("SAMPLE")} /> Sample</label></div> : <div className="info-strip"><CheckCircle2 size={17} /> Penggunaan dicatat sebagai kegiatan Kelas.</div>}
+          <div className="stack-field usage-name-field"><span id="usage-purpose">Dipakai untuk *</span></div><div className="segmented usage-purpose" role="group" aria-labelledby="usage-purpose">{([["WORKSHOP", "Workshop"], ["REGULAR", "Reguler"], ["NON_CLASS", "Nonkelas"]] as const).map(([key, label]) => <button type="button" key={key} aria-pressed={purpose === key} className={purpose === key ? "active" : ""} onClick={() => { setPurpose(key); setFormError(""); }}>{label}</button>)}</div>
+          {!purpose ? <p className="report-note">Pilih salah satu sebelum konfirmasi.</p> : usageType === "NON_CLASS" ? <div className="inline-field"><label><input type="radio" name="nonclass" checked={nonClassType === "TRIAL_PRINT"} onChange={() => setNonClassType("TRIAL_PRINT")} /> Trial Print</label><label><input type="radio" name="nonclass" checked={nonClassType === "SAMPLE"} onChange={() => setNonClassType("SAMPLE")} /> Sample</label></div> : <div className="info-strip"><CheckCircle2 size={17} /> Penggunaan dicatat untuk {classLabel(purpose)}.</div>}
         </section>
         <aside className="scan-cart">
           <div className="section-title"><div><h2>Unit yang di-scan</h2><p>{scanned.length} unit siap digunakan</p></div><span className="count-badge">{scanned.length}</span></div>
@@ -508,7 +516,7 @@ function UsageStartView({ onNavigate }: { onNavigate: (view: ViewId) => void }) 
           <div className="cart-summary"><span>Total estimasi tersedia</span><strong>{scanned.reduce((sum, unit) => sum + unit.remainingGrams, 0).toLocaleString("id-ID")} gram</strong></div>
           {formError ? <div className="inventory-form-error" role="alert"><AlertCircle size={16} />{formError}</div> : null}
           <p className="usage-confirm-note"><ShieldCheck size={15} /> Setelah dikonfirmasi, sesi masuk ke Penggunaan Aktif dan unit berubah menjadi Digunakan.</p>
-          <button className="button primary full" disabled={!scanned.length || userName.trim().length < 2 || !activityName.trim() || saving} onClick={() => void confirmUsage()}>{saving ? <><LoaderCircle className="spin" size={17} /> Menyimpan...</> : <><ScanBarcode size={17} /> Konfirmasi pengambilan</>}</button>
+          <button className="button primary full" disabled={!scanned.length || userName.trim().length < 2 || !activityName.trim() || !purpose || saving} onClick={() => void confirmUsage()}>{saving ? <><LoaderCircle className="spin" size={17} /> Menyimpan...</> : <><ScanBarcode size={17} /> Konfirmasi pengambilan</>}</button>
         </aside>
       </div>
       {cameraOpen ? <CameraBarcodeScanner contextLabel="PEMINDAI UNIT" onDetected={handleCameraScan} onClose={() => setCameraOpen(false)} /> : null}
@@ -518,7 +526,7 @@ function UsageStartView({ onNavigate }: { onNavigate: (view: ViewId) => void }) 
 }
 
 function usageTypeLabel(session: UsageSessionSummary) {
-  if (session.usageType === "CLASS") return "Kelas";
+  if (session.usageType === "CLASS") return classLabel(session.classType);
   return session.nonClassType === "SAMPLE" ? "Sample" : "Trial Print";
 }
 

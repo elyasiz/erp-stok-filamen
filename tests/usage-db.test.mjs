@@ -27,6 +27,11 @@ before(async () => {
       if (name === "server-only") return {};
       if (name === "@neondatabase/serverless") return { neon: () => sql };
       if (name === "./account-types") return { isStaff: user => user?.role === "OWNER" || user?.role === "ADMIN" };
+      if (name === "./usage-kind") {
+        const kind = { exports: {} };
+        runInNewContext(ts.transpileModule(readFileSync(resolve("src/lib/usage-kind.ts"), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, { exports: kind.exports });
+        return kind.exports;
+      }
       if (name === "./audit-db") {
         const audit = { exports: {} };
         const source = ts.transpileModule(readFileSync(resolve("src/lib/audit-db.ts"), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
