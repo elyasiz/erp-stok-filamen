@@ -41,10 +41,14 @@ export function ensureCenterSchema() {
       sql`create table if not exists center_low_reports (
         branch text not null references accessory_branches, item_key text not null,
         actor_name text not null, at timestamptz not null default clock_timestamp(), primary key (branch, item_key))`,
+      sql`create or replace function tidigo_need_key(p_key text) returns text language sql immutable as $$
+        select case when p_key ~* '^ring besi($|[^a-z0-9])' then 'ring besi'
+          when p_key ~* '^ring (dari )?3d($|[^a-z0-9])' then 'ring 3d' else p_key end $$`,
       sql`create or replace view tidigo_low_items as
-        select r.* from center_low_reports r join accessory_balances b using (branch,item_key)
-        where not b.archived and not exists(select 1 from accessory_ledger l join accessory_commands m on m.id=l.command_id
-          where l.branch=r.branch and l.item_key=r.item_key and l.delta>0 and m.at>r.at)`,
+        select r.* from center_low_reports r
+        where exists(select 1 from accessory_balances b where b.branch=r.branch and not b.archived and tidigo_need_key(b.item_key)=r.item_key)
+          and not exists(select 1 from accessory_ledger l join accessory_commands m on m.id=l.command_id
+          where l.branch=r.branch and tidigo_need_key(l.item_key)=r.item_key and l.delta>0 and m.at>r.at)`,
       sql`create table if not exists center_spool_moves (
         command_id uuid not null references center_commands, branch text not null references accessory_branches,
         source_row integer not null, label text not null, purpose text not null check (purpose in ('WORKSHOP','REGULAR','NON_CLASS','RECEIPT')),

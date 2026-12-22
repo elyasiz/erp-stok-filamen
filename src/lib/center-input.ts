@@ -1,7 +1,7 @@
 import { AccessoryError, amount, branchName, field, identifier, itemLabel, readPeriod } from "./accessory-input";
 import { isStaff, type Actor } from "./account-types";
 import { jakartaDay, outgoing, type Reason } from "./accessory-data";
-import { recapWeek, type Snapshot } from "./center-data";
+import { needLabel, recapWeek, type Snapshot } from "./center-data";
 function invalid(message: string): never { throw new AccessoryError(400, message); }
 function rows(value: unknown) {
   if (!Array.isArray(value) || !value.length || value.length > 100 || value.some(r => !r || typeof r !== "object")) invalid("Periksa baris data opname (1–100 baris per kategori).");
@@ -85,7 +85,7 @@ export function centerCommand(raw: Record<string, unknown>, actor: Actor) {
     }
     case "need": {
       if (raw.kind !== "accessory" && raw.kind !== "filament") invalid("Pilih perlengkapan atau filamen.");
-      const label = raw.kind === "filament" ? field(raw.label,"warna",60).replace(/\s+/g," ") : itemLabel(raw.label);
+      const label = raw.kind === "filament" ? field(raw.label,"warna",60).replace(/\s+/g," ") : needLabel(itemLabel(raw.label));
       const workshop = raw.workshop == null ? null : amount(raw.workshop,0,"kebutuhan Workshop");
       const regular = raw.regular == null ? null : amount(raw.regular,0,"kebutuhan Reguler");
       if (raw.remove !== true && workshop === null && regular === null) invalid("Pilih Workshop, Reguler, atau keduanya.");

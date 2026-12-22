@@ -62,7 +62,7 @@ export default function CenterNeeds({rows, low, staff, busy, save, onRequest}: {
     <label className="acc-form">Cari barang<input type="search" value={search} onChange={e=>setSearch(e.target.value)}/></label>
     {visible.length ? <div className="acc-scroll"><table className="acc-table center-need-table"><thead><tr><th>Barang</th><th>Stok</th>
       {filter!=="regular" && <th>Workshop</th>}{filter!=="workshop" && <th>Reguler</th>}<th>Status</th><th>Tindakan</th></tr></thead>
-      {visible.map(r=><tbody key={id(r)}><tr><td>{title(r)}{report(r) && <small>Dilaporkan hampir habis oleh {report(r)!.actor}</small>}</td><td>{r.stock===null ? "–" : nf.format(r.stock)+" "+unit(r.kind)}</td>
+      {visible.map(r=><tbody key={id(r)}><tr><td>{title(r)}{r.kind==="accessory" && r.items>1 && <small>Gabungan {r.items} jenis</small>}{report(r) && <small>Dilaporkan hampir habis oleh {report(r)!.actor}</small>}</td><td>{r.stock===null ? "–" : nf.format(r.stock)+" "+unit(r.kind)}</td>
         {filter!=="regular" && <td>{amount(r.workshop,r)}</td>}{filter!=="workshop" && <td>{amount(r.regular,r)}</td>}
         <td><span className={"center-need-status "+r.status.toLowerCase()}>{r.status==="SHORT" ? "Kurang "+nf.format(r.short)+" "+unit(r.kind) : r.status==="ENOUGH" ? "Cukup" : r.status==="UNLISTED" ? "Belum didata" : "Belum diisi"}</span></td>
         <td><div className="acc-tools">{staff && <button className="acc-text" disabled={busy} aria-label={"Atur kebutuhan "+title(r)} onClick={()=>setEditing(editing===id(r)?"":id(r))}>Atur</button>}

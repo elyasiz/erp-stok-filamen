@@ -148,6 +148,40 @@ test("class needs share one stock between Workshop and Reguler without changing 
   assert.deepEqual(Object.keys(await read()),["filament:hitam"]);
 });
 
+test("ring colours are one class need while stock and recap stay per item", async () => {
+  const admin=(await owner()).user, branch="CENTER RING", id=nodeCrypto.randomUUID;
+  const {saveCenter,centerDetail,centerDirectory}=load("center-db"), {centerCommand}=load("center-input"), {classNeeds,recapRows,recapWeek,needLabel}=load("center-data");
+  const post=(action,data={})=>saveCenter(centerCommand({id:id(),branch,action,...data},admin),admin);
+  const read=async()=>{const detail=await centerDetail(branch,admin);return {detail,rows:classNeeds(detail)};};
+  const pick=(rows,key)=>rows.find(r=>r.key===key);
+  assert.deepEqual(["Ring Besi (Hijau)","ring besi · Pink","Ring Besi","Ring 3D Print Pink","Ring dari 3D Print","Tali Ring Kain","Ring Besitua"].map(needLabel),["Ring Besi","Ring Besi","Ring Besi","Ring 3D","Ring 3D","Tali Ring Kain","Ring Besitua"]);
+  await post("create");
+  for(const [label,quantity] of [["Ring 3D Print Hijau",17],["Ring 3D Print Pink",10],["Ring Besi (Hijau)",7],["Ring Besi Hijau",5],["Ring Besi Biru",2],["Tali Ring Kain",10]]) await post("manageItem",{mode:"add",kind:"accessory",label,quantity});
+  let {detail,rows}=await read();
+  assert.deepEqual(Array.from(rows,r=>[r.label,r.stock,r.items]),[["Ring 3D",27,2],["Ring Besi",14,3],["Tali Ring Kain",10,1]]);
+  // Angka lama per warna tidak hilang, lalu digantikan satu angka gabungan.
+  for(const [key,label,workshop,regular] of [["ring besi biru","Ring Besi Biru",4,null],["ring besi hijau","Ring Besi Hijau",6,3]]) await db.query("insert into center_needs(branch,kind,item_key,label,workshop,regular) values($1,'accessory',$2,$3,$4,$5)",[branch,key,label,workshop,regular]);
+  assert.deepEqual([pick((await read()).rows,"ring besi").workshop,pick((await read()).rows,"ring besi").regular],[10,3]);
+  await post("need",{kind:"accessory",label:"Ring Besi",workshop:20,regular:null});
+  await post("need",{kind:"accessory",label:"Ring 3D Print Ungu",workshop:25,regular:null});
+  ({detail,rows}=await read());
+  assert.equal(rows.length,3);
+  assert.deepEqual([pick(rows,"ring besi").workshop,pick(rows,"ring besi").short,pick(rows,"ring 3d").status],[20,6,"ENOUGH"]);
+  await post("low",{key:"ring besi"});
+  assert.deepEqual(Array.from((await read()).detail.low,l=>l.key),["ring besi"]);
+  assert.equal((await centerDirectory(admin)).branches.find(b=>b.name===branch).low,1);
+  await post("manageItem",{mode:"remove",kind:"accessory",key:"ring besi biru",oldLabel:"Ring Besi Biru",oldQuantity:2,label:"Ring Besi Biru",quantity:2});
+  ({detail,rows}=await read());
+  assert.deepEqual([pick(rows,"ring besi").stock,pick(rows,"ring besi").workshop],[12,20]);
+  const recap=recapRows(detail,rows);
+  assert.deepEqual(Array.from(recap,r=>[r.label,r.stock]),[["Ring 3D Print Hijau",17],["Ring 3D Print Pink",10],["Ring Besi (Hijau)",7],["Ring Besi Hijau",5],["Tali Ring Kain",10]]);
+  await post("recap",{week:recapWeek().start,items:Array.from(recap,r=>({key:r.key,book:r.stock,physical:r.stock-1,workshop:1,regular:0}))});
+  assert.equal(pick((await read()).rows,"ring besi").stock,10);
+  const added=id(); await db.query("insert into accessory_commands(id,branch,actor_id,actor_name,payload) values($1,$2,$3,'Admin','{\"kind\":\"move\"}')",[added,branch,admin.id]);
+  await db.query("select tidigo_accessory_post($1,$2,'Ring Besi Hijau','IN',5,'Kiriman uji',null,null)",[added,branch]);
+  assert.equal((await read()).detail.low.length,0,"kiriman warna apa pun menutup laporan gabungan");
+});
+
 test("weekly recap turns remaining stock into class usage once per center and week", async () => {
   const {recapWeek,classNeeds}=load("center-data");
   for(const [now,start] of [["2026-12-22T03:00:00Z","2026-12-14"],["2026-12-25T16:59:00Z","2026-12-14"],["2026-12-25T17:00:00Z","2026-12-21"],["2026-12-27T10:00:00Z","2026-12-21"],["2026-12-27T17:00:00Z","2026-12-21"]])

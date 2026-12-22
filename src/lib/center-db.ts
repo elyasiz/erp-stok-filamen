@@ -2,7 +2,7 @@ import "server-only";
 import { accountSql } from "./audit-db";
 import { isStaff, type Actor } from "./account-types";
 import { AccessoryError } from "./accessory-input";
-import type { CenterCount, CenterDetail, CenterEvent, CenterStock, Directory } from "./center-data";
+import { needLabel, type CenterCount, type CenterDetail, type CenterEvent, type CenterStock, type Directory } from "./center-data";
 import type { centerCommand } from "./center-input";
 import { ensureCenterSchema } from "./center-schema";
 
@@ -115,7 +115,8 @@ export async function saveCenter(cmd:ReturnType<typeof centerCommand>,actor:Acto
   if (cmd.action==="manageItem") {
     q.push(sql`select tidigo_manage_center_item(${id})`);
     // Kebutuhan kelas mengikuti nama barang yang diganti, dan dilepas saat barang dihapus.
-    if (cmd.kind==="accessory" && cmd.previous && cmd.previous.key!==cmd.label.toLowerCase()) {
+    if (cmd.kind==="accessory" && cmd.previous && cmd.previous.key!==cmd.label.toLowerCase()
+      && !["Ring Besi","Ring 3D"].includes(needLabel(cmd.previous.key))) {
       const oldKey=cmd.previous.key, newKey=cmd.label.toLowerCase();
       q.push(sql`delete from center_needs where branch=${branch} and kind='accessory' and item_key=${oldKey}
           and (${cmd.mode}='remove' or exists(select 1 from center_needs where branch=${branch} and kind='accessory' and item_key=${newKey}))`,
@@ -132,7 +133,7 @@ export async function saveCenter(cmd:ReturnType<typeof centerCommand>,actor:Acto
   if(cmd.action==="recap") q.push(sql`select tidigo_weekly_recap(${id})`);
   if(cmd.action==="spool") q.push(sql`select tidigo_use_spool(${id})`);
   if(cmd.action==="low") q.push(cmd.active ? sql`with saved as (insert into center_low_reports(branch,item_key,actor_name)
-      select branch,item_key,${actor.name} from accessory_balances where branch=${branch} and item_key=${cmd.key} and not archived
+      select distinct branch,tidigo_need_key(item_key),${actor.name} from accessory_balances where branch=${branch} and tidigo_need_key(item_key)=${cmd.key} and not archived
       on conflict(branch,item_key) do update set actor_name=excluded.actor_name,at=clock_timestamp() returning 1)
       select tidigo_center_assert(exists(select 1 from saved),'ACCESSORY_UNKNOWN_ITEM')`
     : sql`delete from center_low_reports where branch=${branch} and item_key=${cmd.key}`);

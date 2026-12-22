@@ -31,14 +31,21 @@ export function recapWeek(now = new Date()) {
 export type NeedKind = "accessory" | "filament";
 export type ClassNeed = { kind: NeedKind; key: string; label: string; workshop: number | null; regular: number | null };
 export type NeedStatus = "UNSET" | "UNLISTED" | "SHORT" | "ENOUGH";
-export type NeedRow = ClassNeed & { stock: number | null; short: number; status: NeedStatus };
+export type NeedRow = ClassNeed & { stock: number | null; items: number; short: number; status: NeedStatus };
 
-/** Satu baris per perlengkapan dan per warna filamen; stoknya dipakai bersama oleh kedua kelas. */
+/** Ring dihitung sebagai satu kebutuhan, bukan per warna. Aturan yang sama ada di tidigo_need_key (center-schema). */
+export function needLabel(name: string) {
+  const label = name.trim().replace(/\s+/g, " ");
+  return /^ring besi(?![a-z0-9])/i.test(label) ? "Ring Besi" : /^ring (dari )?3d(?![a-z0-9])/i.test(label) ? "Ring 3D" : label;
+}
+
+/** Satu baris per perlengkapan (semua warna Ring Besi dan Ring 3D digabung) dan per warna filamen; stoknya dipakai bersama oleh kedua kelas. */
 export function classNeeds(detail: Pick<CenterDetail, "stock" | "snapshot" | "linkedRows" | "needs">): NeedRow[] {
-  const rows = new Map<string, { kind: NeedKind; key: string; label: string; stock: number | null }>();
+  const rows = new Map<string, { kind: NeedKind; key: string; label: string; stock: number | null; items: number }>();
   const add = (kind: NeedKind, name: string, quantity: number) => {
-    const label = name.trim().replace(/\s+/g, " "), key = label.toLowerCase(), id = kind + ":" + key;
-    const row = rows.get(id) ?? { kind, key, label, stock: 0 };
+    const label = kind === "accessory" ? needLabel(name) : name.trim().replace(/\s+/g, " "), key = label.toLowerCase(), id = kind + ":" + key;
+    const row = rows.get(id) ?? { kind, key, label, stock: 0, items: 0 };
+    row.items++;
     row.stock = Math.round(((row.stock ?? 0) + quantity) * 100) / 100;
     rows.set(id, row);
   };
@@ -50,7 +57,17 @@ export function classNeeds(detail: Pick<CenterDetail, "stock" | "snapshot" | "li
     if (!s.deleted && !detail.linkedRows.includes(i + 1)) add("filament", s.color, s.grams);
   });
   const saved = new Map(detail.needs.map(n => [n.kind + ":" + n.key, n]));
-  for (const [id, n] of saved) if (!rows.has(id)) rows.set(id, { kind: n.kind, key: n.key, label: n.label, stock: null });
+  // Angka yang terlanjur diisi per warna dijumlahkan sampai kebutuhan gabungannya diatur.
+  const sum = (a: number | null, b: number | null) => a === null ? b : a + (b ?? 0);
+  for (const n of detail.needs) {
+    const label = n.kind === "accessory" ? needLabel(n.label) : n.label, key = label.toLowerCase(), id = n.kind + ":" + key;
+    if (n.kind !== "accessory" || key === n.key || key === n.label.toLowerCase()) continue;
+    saved.delete(n.kind + ":" + n.key);
+    if (detail.needs.some(other => other.kind === n.kind && other.key === key)) continue;
+    const total = saved.get(id);
+    saved.set(id, { kind: n.kind, key, label, workshop: sum(total?.workshop ?? null, n.workshop), regular: sum(total?.regular ?? null, n.regular) });
+  }
+  for (const [id, n] of saved) if (!rows.has(id)) rows.set(id, { kind: n.kind, key: n.key, label: n.label, stock: null, items: 0 });
   return [...rows].map(([id, row]) => {
     // Belum diatur: perlengkapan lama adalah barang Workshop, filamen dipakai kedua kelas.
     const need = saved.get(id) ?? { workshop: 0, regular: row.kind === "filament" ? 0 : null };
@@ -59,4 +76,11 @@ export function classNeeds(detail: Pick<CenterDetail, "stock" | "snapshot" | "li
     const status: NeedStatus = row.stock === null ? "UNLISTED" : total === 0 ? "UNSET" : short > 0 ? "SHORT" : "ENOUGH";
     return { ...row, workshop: need.workshop, regular: need.regular, short, status };
   }).sort((a, b) => a.kind.localeCompare(b.kind) || a.label.localeCompare(b.label, "id"));
+}
+
+/** Rekap tetap menghitung sisa per barang di rak, dengan pembagian kelas dari kebutuhan gabungannya. */
+export function recapRows(detail: Pick<CenterDetail, "stock">, needs: NeedRow[]): NeedRow[] {
+  return detail.stock.filter(s => s.kind === "accessory").map(s => ({
+    ...needs.find(n => n.kind === "accessory" && n.key === needLabel(s.label).toLowerCase())!, key: s.key, label: s.label, stock: s.quantity, items: 1,
+  })).sort((a, b) => a.label.localeCompare(b.label, "id"));
 }
