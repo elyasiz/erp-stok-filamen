@@ -91,7 +91,7 @@ export async function saveProcurement(command: ProcurementCommand, actor: Actor)
     if (detail.includes("PROCUREMENT_SPOOL_LIMIT")) throw new AccessoryError(400, "Catat maksimal 50 gulungan dalam satu penerimaan.");
     if (detail.includes("PROCUREMENT_STAGE")) throw new AccessoryError(409, "Status pengajuan sudah berubah atau belum sesuai. Muat ulang daftar.");
     if (detail.includes("PROCUREMENT_QUANTITY")) throw new AccessoryError(409, "Jumlah diterima melebihi sisa pengajuan. Periksa jumlah dan muat ulang daftar.");
-    if (detail.includes("ACCESSORY_OPENING_REQUIRED")) throw new AccessoryError(409, "Admin Stok atau Owner perlu mengisi saldo awal center ini di Stok aksesori sebelum penerimaan pertama.");
+    if (detail.includes("ACCESSORY_OPENING_REQUIRED")) throw new AccessoryError(409, "Admin Stok atau Owner perlu mengisi stok awal center ini di Stok Center sebelum penerimaan pertama.");
     throw error;
   }
 }

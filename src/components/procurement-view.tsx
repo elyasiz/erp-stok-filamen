@@ -75,8 +75,8 @@ function RequestDetail({ row, manager, busy, save }: { row: ProcurementRow; mana
       <li key={i}><strong>{actionLabels[event.action]}{event.quantity != null && ` · ${number.format(event.quantity)} ${row.unit}`}</strong>
         <span>{event.actor} · {formatDate(event.at)} WIB</span>{event.note && event.action !== "submit" && <p>{event.note}</p>}</li>)}</ol></section>
     {row.needsOpening && canReceive(row.status) && <div className="proc-handoff">
-      {manager ? <span>Sebelum penerimaan pertama, buka <a className="acc-text" href="#stok-aksesori">Stok aksesori</a>, pilih {row.branch}, lalu isi saldo awal.</span> :
-        <span>Minta Admin Stok atau Owner mengisi saldo awal aksesori {row.branch} sebelum mengonfirmasi penerimaan.</span>}</div>}
+      {manager ? <span>Sebelum penerimaan pertama, buka <a className="acc-text" href="#stok-center">Stok Center</a>, pilih {row.branch}, lalu isi stok awal di Kebutuhan Kelas, bagian Kelola barang.</span> :
+        <span>Minta Admin Stok atau Owner mengisi stok awal perlengkapan {row.branch} sebelum mengonfirmasi penerimaan.</span>}</div>}
     {action ? <form onSubmit={submit}><fieldset disabled={busy} className="acc-form proc-action">
       <h3>{buttons[action]} · {row.number}</h3>
       {action === "receive" && <label>Jumlah yang tiba ({row.unit})<input autoFocus required name="quantity" type="number" min="1" max={remaining} step="1" defaultValue={remaining} />

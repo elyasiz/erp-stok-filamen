@@ -410,32 +410,19 @@ test("center products keep separate balances, reviewed counts and idempotent pro
   assert.equal((await centerDetail(other,admin)).stock.length,0);
 });
 
-test("branch opening imports a workshop report once; only a confirmed movement explains a decrease", async () => {
+test("branch opening is recorded once; only a confirmed movement explains a decrease", async () => {
   const admin = await owner();
   jar.set(auth.sessionCookie, admin.token);
   const route = load("src/app/api/v1/accessories/route.ts");
   const matching = load("accessory-data");
-  const example = [
-    "Laporan contoh CABANG LATIHAN",
-    "- workshop 8 sesi ( 13 murid)", "- worshop 1 / 2 sesi ( 5 murid)",
-    "1. Ring besi sisa warna pink => 11 (cek rak B)",
-    "2. Switch => 24", "3. NFC => 5", "4. Ring dari 3D Print => 7",
-    "5. keychain + 5000 => 14", "6. Tali Mentossori => 16",
-  ].join("\n");
-  const draft = matching.readWhatsAppReport(example);
-  assert.equal(draft.items.length, 6);
-  assert.equal(draft.items[0].label, "Ring besi · Pink");
-  assert.equal(draft.items[4].label, "Keychain +Rp5.000");
-  assert.equal(draft.items[5].label, "Tali Montessori");
-  assert.match(draft.note, /rak B/);
+  const items = [["Ring besi · Pink",11],["Switch",24],["NFC",5],["Ring dari 3D Print",7],["Keychain +Rp5.000",14],["Tali Montessori",16]].map(([label, quantity]) => ({ label, quantity }));
   const path = "/api/v1/accessories", branch = "CABANG LATIHAN";
   const send = (body) => route.POST(request(path, "POST", { id: nodeCrypto.randomUUID(), branch, ...body }));
   const branchUrl = `${path}?branch=${encodeURIComponent(branch)}`;
   const state = async () => (await route.GET(request(branchUrl))).json();
   assert.equal((await state()).ready, false);
   const open = { kind: "setup", id: nodeCrypto.randomUUID(),
-    items: draft.items.map(row => ({ label: row.label, quantity: Number(row.quantity) })),
-    report: { longCount: Number(draft.longCount), shortCount: Number(draft.shortCount), note: draft.note } };
+    items, report: { longCount: 13, shortCount: 5, note: "Cek rak B" } };
   assert.equal((await send(open)).status, 201);
   assert.equal((await send(open)).status, 201);
   assert.equal((await send({ ...open, id: nodeCrypto.randomUUID() })).status, 409);

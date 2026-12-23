@@ -35,7 +35,6 @@ import UsageWeighingsView from "./usage-weighings-view";
 import InventoryUsageInfo from "./inventory-usage-info";
 import CenterView from "./center-view";
 import PrintingHub from "./printing-hub";
-import AccessoriesView from "./accessories-view";
 import ProcurementView from "./procurement-view";
 import { isStaff } from "@/lib/account-types";
 
@@ -44,7 +43,6 @@ export type ViewId =
   | "inventory"
   | "center"
   | "printing"
-  | "accessories"
   | "procurement"
   | "receipt"
   | "usage-start"
@@ -589,7 +587,6 @@ export function ModuleView({ view, onNavigate, usageSessionId, reports }: { repo
   if (view === "center") return <CenterView />;
   if (view === "printing") return <PrintingHub />;
   if (view === "inventory") return <InventoryView />;
-  if (view === "accessories") return <AccessoriesView />;
   if (view === "procurement") return <ProcurementView />;
   if (view === "receipt") return <ReceiptView />;
   if (view === "usage-start") return <UsageStartView onNavigate={onNavigate} />;

@@ -9,6 +9,7 @@ import { formatDate } from "./report-state";
 import ProcurementView, { type RequestItem } from "./procurement-view";
 import CenterNeeds from "./center-needs";
 import { CenterRecap, SpoolUsage } from "./center-recap";
+import { CenterHistory, CenterReport } from "./center-report";
 import CenterImport, { type SaveCenter } from "./center-import";
 import "./accessories.css";
 import "./center.css";
@@ -22,7 +23,6 @@ const tabs=[["Ringkasan",LayoutDashboard],[stockCategories.filament,Layers],["Ke
 const nf=new Intl.NumberFormat("id-ID");
 const unit=(s:CenterStock)=>s.kind==="filament"?"g":"unit";
 const stockName=(s:CenterStock)=>s.kind==="filament"?s.code+" · "+s.label+" "+s.color:s.label;
-const eventLabels:Record<string,string>={...movementLabels,PRODUCT_OPEN:"Saldo awal produk",PRODUCT_IN:"Produk masuk",PRODUCT_OUT:"Produk keluar",PRODUCT_COUNT:"Opname produk",HISTORICAL_RECEIPT:"Kiriman historis",CENTER_STOCKTAKE:"Koreksi opname",GRAM:"Perubahan gram",USAGE_COMPLETED:"Pemakaian filamen",SPOOL_USED:"Pemakaian filamen",SPOOL_RECEIVED:"Filamen diterima",USAGE_CORRECTION_APPROVED:"Koreksi penggunaan",STOCK_UPDATED:"Perubahan stok",STOCK_DELETED:"Spool dihapus"};
 async function read<T>(branch:string,signal:AbortSignal):Promise<T>{
   const r=await fetch("/api/v1/centers"+(branch?"?"+new URLSearchParams({branch}):""),{cache:"no-store",signal});
   const data=await r.json();if(!r.ok)throw new Error(data.message);return data;
@@ -126,7 +126,7 @@ export default function CenterView(){
         <div className="acc-scroll"><table className="acc-table"><thead><tr><th>Perlengkapan</th><th>Stok Awal di Excel</th><th>Kiriman {data.snapshot.deliveryDay}</th></tr></thead>
         <tbody>{data.snapshot.accessories.filter(r=>r.label.toLowerCase().includes(search.toLowerCase())).map(r=><tr key={r.label}><td>{r.label}</td><td>{r.physical}</td><td>{r.delivery}</td></tr>)}</tbody></table></div></section>}
       {category==="filament" && data.snapshot && <section className="acc-panel"><h2>Gulungan di center</h2><p>Tulis nomor gulungan di spool supaya coach memilih gulungan yang benar.</p><div className="acc-scroll"><table className="acc-table"><thead><tr><th>Gulungan</th><th>Merek / warna</th><th>Sisa</th><th>Status</th></tr></thead><tbody>{data.snapshot.spools.map((s,i)=>!s.deleted && (s.brand+" "+s.color).toLowerCase().includes(search.toLowerCase()) && <tr key={i}><td>{i+1}</td><td>{s.brand} · {s.color}</td><td>{nf.format(s.grams)} g</td><td>{data.linkedRows.includes(i+1)?"Terhubung ke TIGOLAB":s.grams===0?"Habis":s.grams<500?"Hampir habis":"Tersedia"}</td></tr>)}</tbody></table></div></section>}</>}
-    {tab==="Riwayat Stok" && <section className="acc-panel"><h2>Riwayat stok center</h2>{data.history.length?<div className="acc-scroll"><table className="acc-table"><thead><tr><th>Waktu WIB / PIC</th><th>Barang / kegiatan</th><th>Perubahan</th><th>Saldo akhir</th></tr></thead><tbody>{data.history.map((r,i)=><tr key={i}><td>{formatDate(r.at)}<small>{r.actor}</small></td><td>{r.label}<small>{eventLabels[r.reason]??r.reason} · {r.note}</small></td><td>{r.delta==null?"Sudah termasuk opname":nf.format(r.delta)+" "+r.unit}</td><td>{r.balance==null?"—":nf.format(r.balance)+" "+r.unit}</td></tr>)}</tbody></table></div>:<p className="acc-empty">Belum ada riwayat stok.</p>}</section>}
+    {tab==="Riwayat Stok" && <><CenterHistory history={data.history}/>{staff && data.ready && <CenterReport key={selected} branch={selected}/>}</>}
     {tab==="Stok Opname" && <>{staff && <CenterImport snapshot={data.snapshot?.accessories.length ? data.snapshot : null} ready={data.ready} busy={busy} save={save}/>}
       <section className="acc-panel"><h2>Catat hasil hitung fisik</h2><StockCountForm stock={data.stock} busy={busy} save={save}/></section><section className="acc-panel"><h2>Pemeriksaan hasil opname</h2>
       {!data.counts.length && <p className="acc-empty">Belum ada hasil hitung yang diajukan.</p>}

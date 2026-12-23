@@ -20,7 +20,6 @@ const navigation: Array<{ label: string; items: Array<{ label: string; icon: Luc
     items: [
       { label: "Dashboard", icon: LayoutDashboard, view: "dashboard" },
       { label: "Stok Center", icon: Package, view: "center" },
-      { label: "Stok aksesori", icon: Package, view: "accessories" },
     ],
   },
   {
@@ -147,9 +146,10 @@ function Sidebar({ open, activeView, onClose, onSelect, reports }: { reports: Re
   );
 }
 
-const viewHashes: Partial<Record<ViewId, string>> = { center: "#stok-center", printing: "#printing-hub", accessories: "#stok-aksesori", procurement: "#pengadaan-barang" };
+const viewHashes: Partial<Record<ViewId, string>> = { center: "#stok-center", printing: "#printing-hub", procurement: "#pengadaan-barang" };
 function viewFromHash(): ViewId {
   if (typeof window === "undefined") return "dashboard";
+  if (window.location.hash === "#stok-aksesori") return "center"; // Menu lama, kini bagian dari Stok Center.
   return (Object.entries(viewHashes).find(([, hash]) => hash === window.location.hash)?.[0] as ViewId | undefined) ?? "dashboard";
 }
 
