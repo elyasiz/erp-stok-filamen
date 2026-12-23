@@ -5,6 +5,7 @@ import { Check, CircleAlert, Clock3, History, Layers3, ListOrdered, MapPin, Penc
 import { useAuth } from "./auth-provider";
 import { isStaff } from "@/lib/account-types";
 import { centerLabel } from "@/lib/center-data";
+import { centerTone } from "./center-tag";
 import { clock, MINUTE, release, schedule, type Action, type PrintData, type Slot } from "@/lib/printing";
 import PrintingDialog, {type Editor} from "./printing-dialog";
 import {dateLabel, dayOf, dueDate} from "@/lib/printing-school";
@@ -248,7 +249,7 @@ export default function PrintingHub() {
       </div>}
     </div>
     {board?.branch && <div className="ph-toolbar">
-      <label><MapPin size={17}/><select aria-label="Center" value={board.branch} disabled={busy || loading} onChange={e=>{
+      <label className={"center-pick"+centerTone(board.centers.find(c=>c.name===board.branch)?.color)}><MapPin size={17}/><select aria-label="Center" value={board.branch} disabled={busy || loading} onChange={e=>{
         setTab(0);setFilter("");setNotice("");setBoard(null);setSelected(e.target.value);void load(e.target.value);
       }}>{board.centers.map(c=><option key={c.name} value={c.name}>{c.displayName || centerLabel(c.name)}</option>)}</select></label>
       <span>{new Date(now).toLocaleDateString("id-ID",{timeZone:"Asia/Jakarta",weekday:"long",day:"numeric",month:"short"})} · {clock(now,now)} WIB</span>

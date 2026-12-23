@@ -30,6 +30,7 @@
 .center-recap-form{scroll-margin-top:9rem}
 .coach-access section{padding:.9rem 0;border-top:1px solid var(--line)}
 .coach-access h3{margin:0 0 .35rem;font-size:1rem}
+.coach-access small .center-tag{margin:.15rem .2rem 0 0}
 .coach-access h3 small{font-weight:400;color:#4d5868}
 .coach-access p{margin:.35rem 0;line-height:1.5}
 .coach-access ul{list-style:none;margin:0;padding:0}

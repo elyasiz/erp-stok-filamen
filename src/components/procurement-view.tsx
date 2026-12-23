@@ -8,6 +8,7 @@ import { actionLabels, canReceive, categoryLabels, procurementLeadDays, statusLa
 import { useAuth } from "./auth-provider";
 import { ProcurementDateField } from "./procurement-date-field";
 import { formatDate } from "./report-state";
+import CenterTag from "./center-tag";
 import "./accessories.css";
 import "./procurement.css";
 
@@ -167,7 +168,7 @@ export default function ProcurementView({ fixedCenter, initialAction, initialIte
         <div className="proc-list">{page.rows.map(row => <article className="proc-request" key={row.id}>
           <button className="proc-summary" type="button" disabled={busy} aria-expanded={expanded === row.id} aria-controls={`proc-${row.id}`}
             onClick={() => { setExpanded(expanded === row.id ? "" : row.id); setError(""); }}>
-            <span className="proc-item"><small>{row.number} · {row.branch}</small><strong>{row.item}</strong><small>{row.actor} · {formatDate(row.at, false)}</small></span>
+            <span className="proc-item"><small>{row.number} <CenterTag color={row.centerColor}>{row.branch}</CenterTag></small><strong>{row.item}</strong><small>{row.actor} · {formatDate(row.at, false)}</small></span>
             <span className="proc-quantity"><strong>{number.format(row.quantity)} {row.unit}</strong><small>{categoryLabels[row.category]}</small></span>
             <span className={`proc-status s-${row.status.toLowerCase()}`}>{statusLabels[row.status]}</span><ChevronDown size={18} aria-hidden="true" /></button>
           <div id={`proc-${row.id}`} hidden={expanded !== row.id}>{expanded === row.id &&

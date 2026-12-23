@@ -10,7 +10,7 @@ export async function centerDirectory(actor: Actor): Promise<Directory> {
   await ensureCenterSchema();
   const sql=accountSql(), staff=isStaff(actor);
   const [branches, coaches]=await sql.transaction([
-    sql`select b.name, b.display_name as "displayName", (coalesce((select sum(i.remaining_grams) from center_spools s join inventory_items i on i.id=s.item_id where s.branch=b.name),0)
+    sql`select b.name, (select color from tidigo_center_colors t where t.name=b.name) color, b.display_name as "displayName", (coalesce((select sum(i.remaining_grams) from center_spools s join inventory_items i on i.id=s.item_id where s.branch=b.name),0)
       + coalesce((select sum((r.spool->>'grams')::numeric) from center_openings o
           cross join lateral jsonb_array_elements(o.data->'spools') with ordinality r(spool, pos)
           where o.branch=b.name and not exists(select 1 from center_spools s where s.branch=b.name and s.source_row=r.pos)),0))::float8 grams,

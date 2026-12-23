@@ -39,7 +39,7 @@ export type ProcurementStatus = keyof typeof statusLabels;
 export type ProcurementAction = keyof typeof actionLabels;
 export type ProcurementEvent = { action: ProcurementAction; actor: string; at: string; quantity: number | null; note: string };
 export type ProcurementRow = {
-  id: string; number: string; branch: string; item: string; category: Category; unit: string; quantity: number; received: number;
+  id: string; number: string; branch: string; centerColor: number; item: string; category: Category; unit: string; quantity: number; received: number;
   status: ProcurementStatus; canConfirm: boolean; needsOpening: boolean; actor: string; at: string; neededOn: string | null; note: string; history: ProcurementEvent[];
 };
 export type ProcurementPage = { centers: string[]; rows: ProcurementRow[]; next: string | null };

@@ -12,7 +12,7 @@ export type Outcome = "complete" | "cancel" | "fail";
 export type RecordedPlate = Plate & { printerName: string; outcome: Outcome; ended: number; closedBy: string };
 export type PrintData = Board & {
   revision: number; branch: string; now: number;
-  centers: {name: string; displayName: string | null}[]; history: RecordedPlate[];
+  centers: {name: string; color: number; displayName: string | null}[]; history: RecordedPlate[];
 };
 export type Slot = { job: Plate; start: number; end: number; late: boolean };
 export type Action = SchoolAction | (

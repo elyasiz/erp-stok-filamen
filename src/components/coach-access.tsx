@@ -1,6 +1,7 @@
 "use client";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { Directory } from "@/lib/center-data";
+import CenterTag from "./center-tag";
 
 type Coach = Directory["coaches"][number];
 
@@ -39,19 +40,20 @@ export default function CoachAccess({dir, center, displayName, onSaved}: {
   const [editing,setEditing] = useState("");
   const branches = dir.branches.map(b => b.name);
   const free = dir.coaches.filter(c => !c.branch);
-  const row = (coach: Coach, group: string, note: string) => {
+  const tag = (name: string) => <CenterTag key={name} color={dir.branches.find(b => b.name === name)?.color}>{displayName(name)}</CenterTag>;
+  const row = (coach: Coach, group: string, note: ReactNode) => {
     const id = group + ":" + coach.id;
     return <li key={id}><div className="coach-access-row"><div><strong>{coach.name}</strong><small>{note}</small></div>
       <button className="acc-text" aria-label={"Atur akses " + coach.name} aria-expanded={editing === id} onClick={() => setEditing(editing === id ? "" : id)}>Atur</button></div>
       {editing === id && <AccessForm coach={coach} branches={branches} displayName={displayName} onSaved={onSaved} onClose={() => setEditing("")}/>}</li>;
   };
-  const also = (coach: Coach) => coach.centers.length ? "Bisa akses juga " + coach.centers.map(displayName).join(", ") : "Hanya center ini";
+  const also = (coach: Coach) => coach.centers.length ? <>Bisa akses juga {coach.centers.map(tag)}</> : "Hanya center ini";
   return <div className="coach-access">
     <p>Center utama terbuka pertama saat coach masuk. Coach hanya bisa membuka center utama dan center tambahan yang dicentang.</p>
     {branches.filter(name => !center || name === center).map(name => {
       const main = dir.coaches.filter(c => c.branch === name), extra = dir.coaches.filter(c => c.branch !== name && c.centers.includes(name));
-      return <section key={name}><h3>{displayName(name)} <small>{main.length} coach</small></h3>
-        {main.length + extra.length ? <ul>{main.map(c => row(c,name,also(c)))}{extra.map(c => row(c,name,"Akses tambahan · center utama " + (c.branch ? displayName(c.branch) : "belum ada")))}</ul>
+      return <section key={name}><h3>{tag(name)} <small>{main.length} coach</small></h3>
+        {main.length + extra.length ? <ul>{main.map(c => row(c,name,also(c)))}{extra.map(c => row(c,name,<>Akses tambahan · center utama {c.branch ? tag(c.branch) : "belum ada"}</>))}</ul>
           : <p>Belum ada coach di center ini.</p>}</section>;
     })}
     {free.length > 0 && <section><h3>Belum punya center <small>{free.length} coach</small></h3><ul>{free.map(c => row(c,"","Belum bisa membuka stok center"))}</ul></section>}

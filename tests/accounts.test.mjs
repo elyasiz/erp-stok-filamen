@@ -196,6 +196,17 @@ test("coaches are grouped by home center and only open the centers they were giv
   let page=await (await api("procurement","GET")).json();
   assert.deepEqual([page.centers,page.rows.map(r=>r.branch)],[[extra,home],[extra]]);
 
+  // Setiap center punya warna tetap yang sama di semua halaman dan untuk semua akun.
+  const colors=async actor=>Object.fromEntries(Array.from((await centerDirectory(actor)).branches,b=>[b.name,b.color]));
+  const all=await colors(admin), mine=await colors(coach);
+  assert.equal(new Set(Object.values(all)).size,Object.keys(all).length);
+  assert.deepEqual([mine[home],mine[extra]],[all[home],all[extra]]);
+  assert.ok((await readPrinting(coach,null)).centers.every(c=>c.color===all[c.name]));
+  assert.ok(page.rows.every(r=>r.centerColor===all[r.branch]));
+  await saveCenter(centerCommand({id:id(),branch:"AAA CENTER BARU",action:"create"},admin),admin);
+  const later=await colors(admin);
+  assert.ok(Object.keys(all).every(name=>later[name]===all[name])); assert.ok(!Object.values(all).includes(later["AAA CENTER BARU"]));
+
   await access(admin,coach.id,home);
   await assert.rejects(use(extra),/CENTER_ACCESS/);
   page=await (await api("procurement","GET")).json(); assert.deepEqual([page.centers,page.rows],[[home],[]]);
