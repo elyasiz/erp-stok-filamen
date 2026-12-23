@@ -34,7 +34,7 @@
 .coach-access-form legend{margin-bottom:.4rem;padding:0;font-weight:600}
 
 .center-workspace h1,.center-workspace h2,.center-workspace h3{font-weight:700}
-.center-workspace .module-heading{align-items:center}
+.center-workspace .module-heading{flex-direction:row;align-items:center}
 .center-workspace ul{list-style:none;margin:0;padding:0}
 .center-workspace .acc-text{font-size:.9375rem}
 .center-note{color:#566173;font-size:.9375rem;line-height:1.5}
@@ -123,7 +123,7 @@
 @media(max-width:1100px){.center-need-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr) 8.5rem}.center-need-row .center-need-actions{grid-column:1/-1;justify-content:flex-start}}
 @media(max-width:900px){.center-actions{grid-template-columns:repeat(2,minmax(0,1fr))}.center-actions button:first-child{grid-column:1/-1}}
 @media(max-width:700px){
-  .center-workspace .module-heading{gap:.75rem;align-items:stretch}
+  .center-workspace .module-heading{flex-direction:column;gap:.75rem;align-items:stretch}
   .center-workspace .acc-branch select{flex:1;max-width:none}
   .center-sections .acc-tabs{margin:0 -1rem;padding:0 1rem}
   .center-sections .acc-metrics{grid-template-columns:1fr 1fr}

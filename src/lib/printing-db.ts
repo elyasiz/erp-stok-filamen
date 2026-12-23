@@ -27,8 +27,8 @@ export async function readPrinting(actor: Actor, selected: string | null): Promi
     (select revision from printing_boards where branch=(select name from chosen)) revision,
     (select data from printing_boards where branch=(select name from chosen)) board,
     (select jsonb_agg(h.data order by h.ended_at desc) from (
-      select data, ended_at from printing_history where branch=(select name from chosen)
-      order by ended_at desc limit 100) h) history`;
+      select data, ended_at, row_number() over (partition by data->'items' is null order by ended_at desc) nth
+      from printing_history where branch=(select name from chosen)) h where h.nth<=100) history`;
   if (requested && !row.branch) throw denied();
   return { centers: row.centers ?? [], branch: row.branch ?? "", revision: row.revision ?? 0,
     printers: row.board?.printers ?? [], jobs: row.board?.jobs ?? [], school:row.board?.school,

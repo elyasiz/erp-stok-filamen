@@ -979,6 +979,11 @@ test("Printing Hub API enforces branch, role, server start, idempotency and hist
   assert.equal(result.history.find(h=>h.id===second).outcome,"fail");
   assert.ok(result.printers[0].lastEnd);
   assert.equal(result.revision,11);
+  // Riwayat dibatasi 100 per Printing Hub, jadi cetakan sekolah yang ramai tidak menghapus riwayat center.
+  const {sideOf}=load("printing");
+  for(let i=0;i<105;i++) await db.query("insert into printing_history(id,branch,data) values($1,$2,$3)",[id(),branch,{...result.history[0],id:id(),items:[id()]}]);
+  const later=(await (await read()).json()).history;
+  assert.deepEqual([later.filter(h=>sideOf(h)==="school").length,later.filter(h=>sideOf(h)==="center").length],[100,2]);
 });
 
 test("Printing Hub reorders only waiting work and respects explicit after-class release", () => {

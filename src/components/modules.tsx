@@ -42,7 +42,8 @@ export type ViewId =
   | "dashboard"
   | "inventory"
   | "center"
-  | "printing"
+  | "printing-school"
+  | "printing-center"
   | "procurement"
   | "receipt"
   | "usage-start"
@@ -585,7 +586,7 @@ function SettingsView() {
 
 export function ModuleView({ view, onNavigate, usageSessionId, reports }: { reports: ReportState; view: ViewId; onNavigate: NavigateView; usageSessionId: string | null }) {
   if (view === "center") return <CenterView />;
-  if (view === "printing") return <PrintingHub />;
+  if (view === "printing-school" || view === "printing-center") return <PrintingHub key={view} side={view === "printing-school" ? "school" : "center"} />;
   if (view === "inventory") return <InventoryView />;
   if (view === "procurement") return <ProcurementView />;
   if (view === "receipt") return <ReceiptView />;
