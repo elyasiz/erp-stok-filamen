@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import type { CenterDetail, NeedRow } from "@/lib/center-data";
 import type { SaveCenter } from "./center-import";
 
@@ -10,8 +10,6 @@ export function CenterRecap({rows, week, busy, save, onDone}: {
   rows: NeedRow[]; week: { start: string; label: string }; busy: boolean; save: SaveCenter; onDone: () => void;
 }) {
   const [left,setLeft] = useState<Record<string,string>>({}), [regular,setRegular] = useState<Record<string,string>>({});
-  const form = useRef<HTMLFormElement>(null);
-  useEffect(() => { form.current?.scrollIntoView({ block: "start" }); }, []);
   const lines = rows.map(row => {
     const book = row.stock ?? 0, physical = whole(left[row.key]);
     const used = physical === null ? null : Math.max(0, book - physical);
@@ -21,14 +19,13 @@ export function CenterRecap({rows, week, busy, save, onDone}: {
     return { row, book, physical, used, both, part, valid };
   });
   const missing = lines.filter(line => !line.valid).length;
-  return <form ref={form} className="acc-form center-recap-form" onSubmit={async e => {
+  return <form className="acc-form center-recap-form" onSubmit={async e => {
     e.preventDefault();
     if (missing) return;
     if (await save({action:"recap",week:week.start,items:lines.map(l => ({key:l.row.key,book:l.book,physical:l.physical,workshop:l.used!-l.part!,regular:l.part}))},
       "Rekap mingguan tersimpan.")) onDone();
   }}>
-    <h3>Rekap mingguan · {week.label}</h3>
-    <p>Hitung barang di rak, lalu isi sisanya. Pemakaian dihitung otomatis. Barang rusak atau hilang dicatat dahulu lewat Catat pemakaian.</p>
+    <p><strong>Minggu {week.label}.</strong> Hitung barang di rak, lalu isi sisanya. Pemakaian dihitung otomatis. Barang rusak atau hilang dicatat dahulu lewat Catat pemakaian.</p>
     <div className="center-recap">{lines.map(({row,book,physical,used,both,part}) => <div className="center-recap-row" key={row.key}>
       <div><strong>{row.label}</strong><small>Stok ERP {nf.format(book)} unit</small></div>
       <label>Sisa sekarang<input type="number" inputMode="numeric" min="0" step="1" required value={left[row.key] ?? ""} onChange={e => setLeft({...left,[row.key]:e.target.value})}/></label>
@@ -42,8 +39,8 @@ export function CenterRecap({rows, week, busy, save, onDone}: {
   </form>;
 }
 
-export function SpoolUsage({data, busy, save}: { data: CenterDetail; busy: boolean; save: SaveCenter }) {
-  const [row,setRow] = useState(""), [grams,setGrams] = useState("");
+export function SpoolUsage({data, busy, save, start}: { data: CenterDetail; busy: boolean; save: SaveCenter; start: number | null }) {
+  const [row,setRow] = useState(start ? String(start) : ""), [grams,setGrams] = useState("");
   const spools = (data.snapshot?.spools ?? []).map((spool,i) => ({...spool,row:i+1})).filter(s => !s.deleted && s.grams > 0 && !data.linkedRows.includes(s.row));
   const spool = spools.find(s => String(s.row) === row), used = Number(grams);
   return <>

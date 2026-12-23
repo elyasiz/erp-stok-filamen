@@ -1,6 +1,6 @@
 "use client";
 
-import { BarChart3, Bell, Boxes, ChevronDown, ClipboardCheck, ClipboardPenLine, Clock3, History, LayoutDashboard, Menu, Package, PackagePlus, Plus, Printer, Scale, ScanBarcode, ScanLine, Search, Settings, ShoppingCart, Users, X } from "lucide-react";
+import { BarChart3, Bell, Boxes, ChevronDown, ClipboardCheck, ClipboardPenLine, Clock3, History, LayoutDashboard, Menu, Package, PackagePlus, Plus, Printer, Scale, ScanBarcode, ScanLine, Settings, ShoppingCart, Users, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import Image from "next/image";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -191,11 +191,6 @@ function Workspace() {
             <span className="topbar-logo" aria-hidden="true">
               <Image src="/tidigo-logo.png" alt="" width={872} height={286} priority />
             </span>
-            <label className="global-search">
-              <Search size={18} />
-              <input placeholder="Cari barcode, produk, atau transaksi..." aria-label="Cari barcode, produk, atau transaksi" />
-              <kbd>⌘ K</kbd>
-            </label>
           </div>
           <div className="topbar-actions">
             {canOpen(user, "my-usage") ? <><button className="icon-button notification" onClick={() => selectView("my-usage")} aria-label="Lihat penggunaan saya"><Bell size={19} /></button>
@@ -213,7 +208,7 @@ function Workspace() {
         </main>
       </div>
 
-      {view !== "printing" && canOpen(user, "usage-start") && <button className="mobile-scan" onClick={() => selectView("usage-start")} aria-label="Mulai scan barcode"><Plus size={19} /><ScanBarcode size={21} /></button>}
+      {view !== "printing" && view !== "center" && canOpen(user, "usage-start") && <button className="mobile-scan" onClick={() => selectView("usage-start")} aria-label="Mulai scan barcode"><Plus size={19} /><ScanBarcode size={21} /></button>}
     </div>
   );
 }
