@@ -16,6 +16,10 @@ export function ensureAccessorySchema() {
       sql`create table if not exists accessory_branches (name text primary key)`,
       sql`alter table accessory_branches add column if not exists archived boolean not null default false,
         add column if not exists display_name text`,
+      sql`create sequence if not exists center_color_seq`,
+      sql`alter table accessory_branches add column if not exists color_no bigint not null default nextval('center_color_seq')`,
+      sql`create or replace view tidigo_center_colors as
+        select name, (row_number() over (order by color_no, name) - 1)::int as color from accessory_branches`,
       sql`create table if not exists accessory_commands (
         id uuid primary key, seq bigserial unique, branch text not null references accessory_branches,
         actor_id uuid not null, actor_name text not null, payload jsonb not null,

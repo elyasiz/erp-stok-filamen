@@ -16,7 +16,7 @@ export async function readPrinting(actor: Actor, selected: string | null): Promi
   const requested = selected ? branchName(selected) : null;
   // Select the authorized branch and its data in one database snapshot.
   const [row] = await sql`with allowed as (
-    select b.name, b.display_name as "displayName" from accessory_branches b
+    select b.name, (select color from tidigo_center_colors t where t.name=b.name) color, b.display_name as "displayName" from accessory_branches b
     where not b.archived and (${isStaff(actor)} or tidigo_coach_center(${actor.id},b.name))
   ), chosen as (
     select name from allowed where ${requested}::text is null or name=${requested}

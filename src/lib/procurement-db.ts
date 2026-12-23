@@ -111,7 +111,7 @@ export async function getProcurement(filter: ReturnType<typeof procurementFilter
         and (${filter.before}::bigint is null or seq<${filter.before}::bigint)
       order by seq desc limit ${pageSize + 1}
     )
-    select p.id,p.branch,p.label,p.quantity,p.received,p.unit,p.category,p.needed_on::text,p.seq::text,p.at,
+    select p.id,p.branch,(select color from tidigo_center_colors t where t.name=p.branch) color,p.label,p.quantity,p.received,p.unit,p.category,p.needed_on::text,p.seq::text,p.at,
       p.actor_name,p.note,p.status,p.stage,
       (p.category='ACCESSORY' and not exists (
         select 1 from accessory_commands opening where opening.branch=p.branch and opening.payload->>'kind'='setup'
@@ -127,7 +127,7 @@ export async function getProcurement(filter: ReturnType<typeof procurementFilter
   return {
     centers: centers.map(row => row.name),
     rows: requests.slice(0, pageSize).map(row => ({
-      id: row.id, number: `PG-${row.seq}`, branch: row.branch, item: row.label, category: row.category,
+      id: row.id, number: `PG-${row.seq}`, branch: row.branch, centerColor: row.color, item: row.label, category: row.category,
       quantity: row.quantity, received: row.received, unit: row.unit, neededOn: row.needed_on,
       status: row.status, needsOpening: row.needs_opening,
       canConfirm: canReceive(row.status) && !row.needs_opening && (staff || row.stage === "SENT"),

@@ -16,6 +16,7 @@ import "./center.css";
 import CenterStockEditor from "./center-stock-editor";
 import CenterManagement from "./center-management";
 import CoachAccess from "./coach-access";
+import CenterTag, { centerTone } from "./center-tag";
 import CenterProductForm from "./center-product-form";
 import CenterFilamentOpening from "./center-filament-opening";
 
@@ -46,6 +47,7 @@ export default function CenterView(){
   const [error,setError]=useState(""),[notice,setNotice]=useState(""),[busy,setBusy]=useState(false),[search,setSearch]=useState("");
   const pending=useRef({key:"",id:""}), flight=useRef(false);
   const displayName=(name:string)=>dir?.branches.find(b=>b.name===name)?.displayName || centerLabel(name);
+  const tone=(name:string)=>dir?.branches.find(b=>b.name===name)?.color;
   const defaultCenter=dir?.branches.length===1 ? dir.branches[0].name : "";
   const selected=staff ? (branch??defaultCenter) : ((dir?.branches.find(b=>b.name===branch)??dir?.branches[0])?.name??"");
   const accessSaved=(message:string)=>{setNotice(message);setError("");setRev(v=>v+1);};
@@ -76,13 +78,13 @@ export default function CenterView(){
   const lowColors=needs.filter(n=>n.kind==="filament" && (n.stock??500)<500), lowItems=needs.filter(n=>n.kind==="accessory" && n.stock!==null && n.stock<=5);
   const week=recapWeek(), recapDue=!!data?.ready && accessories.length>0 && (data.recap?.week??"")<week.start;
   const last=data?.counts.filter(r=>r.state==="APPROVED").sort((a,b)=>b.at.localeCompare(a.at))[0];
-  return <div className="acc-workspace center-workspace"><div className="module-heading"><div><h1>Stok Center</h1><p>{selected?displayName(selected):"Persediaan filamen, perlengkapan kelas, dan produk TIDIGO per center."}</p></div>
-    {(staff || (dir?.branches.length??0)>1) && <label className="acc-branch"><MapPin size={17}/>Center<select aria-label="Pilih center" disabled={busy} value={selected} onChange={e=>choose(e.target.value)}>{staff && <option value="">Semua center</option>}{dir?.branches.map(b=><option key={b.name} value={b.name}>{displayName(b.name)}</option>)}</select></label>}</div>
+  return <div className="acc-workspace center-workspace"><div className="module-heading"><div><h1>Stok Center</h1><p>{selected?<CenterTag color={tone(selected)}>{displayName(selected)}</CenterTag>:"Persediaan filamen, perlengkapan kelas, dan produk TIDIGO per center."}</p></div>
+    {(staff || (dir?.branches.length??0)>1) && <label className={"acc-branch center-pick"+centerTone(tone(selected))}><MapPin size={17}/>Center<select aria-label="Pilih center" disabled={busy} value={selected} onChange={e=>choose(e.target.value)}>{staff && <option value="">Semua center</option>}{dir?.branches.map(b=><option key={b.name} value={b.name}>{displayName(b.name)}</option>)}</select></label>}</div>
     {error && <p className="acc-message acc-error" role="alert">{error} <button className="acc-text" onClick={()=>{setError("");setRev(v=>v+1);}}>Muat ulang</button></p>}
     {notice && <p className="acc-message" role="status">{notice}</p>}
     {!dir && !error && <p role="status">Memuat center…</p>}
     {dir && !selected && (staff?<><section className="acc-panel"><h2>Semua center</h2><div className="acc-scroll"><table className="acc-table"><thead><tr><th>Center</th><th>Stok filamen</th><th>Perlengkapan kelas</th><th>Produk TIDIGO</th><th>Kiriman berjalan</th></tr></thead><tbody>
-    {dir.branches.map(b=><tr key={b.name}><td><button className="acc-text" onClick={()=>choose(b.name)}>{displayName(b.name)}</button></td><td>{nf.format(b.grams)} g{b.unlinked>0 && <small>{b.unlinked} gulungan</small>}</td><td>{b.ready?nf.format(b.units)+" unit":"Belum disahkan"}{b.low>0 && <small>{b.low} barang dilaporkan hampir habis</small>}{b.ready && (b.recapWeek??"")<week.start && <small>Rekap {week.label} belum diisi</small>}</td><td>{b.productItems ? nf.format(b.productUnits)+" unit" : "Belum ada produk"}</td><td>{b.shipping}</td></tr>)}</tbody></table></div></section>
+    {dir.branches.map(b=><tr key={b.name}><td><button className={"center-tag"+centerTone(b.color)} onClick={()=>choose(b.name)}>{displayName(b.name)}</button></td><td>{nf.format(b.grams)} g{b.unlinked>0 && <small>{b.unlinked} gulungan</small>}</td><td>{b.ready?nf.format(b.units)+" unit":"Belum disahkan"}{b.low>0 && <small>{b.low} barang dilaporkan hampir habis</small>}{b.ready && (b.recapWeek??"")<week.start && <small>Rekap {week.label} belum diisi</small>}</td><td>{b.productItems ? nf.format(b.productUnits)+" unit" : "Belum ada produk"}</td><td>{b.shipping}</td></tr>)}</tbody></table></div></section>
     <section className="acc-panel"><h2>Coach per center</h2><CoachAccess dir={dir} displayName={displayName} onSaved={accessSaved}/></section>
     <details className="acc-panel"><summary>Tambah center</summary><form className="acc-form" onSubmit={async e=>{e.preventDefault();const name=String(new FormData(e.currentTarget).get("name")).trim().replace(/\s+/g," ").toUpperCase();if(await save({action:"create",branch:name},"Center tersedia."))choose(name);}}><label>Nama center<input required maxLength={60} name="name"/></label><button disabled={busy} className="button primary">Simpan center</button></form></details></>:<p className="acc-panel">Akun Anda belum terhubung ke center. Minta Admin Stok mengatur akses Anda di Stok Center, bagian Coach per center.</p>)}
     {selected && !data && !error && <p role="status">Memuat stok {displayName(selected)}…</p>}

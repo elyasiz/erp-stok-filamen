@@ -12,7 +12,7 @@ export const stockCategories = {filament:"Stok Filamen", accessory:"Perlengkapan
 export type CenterStock = { kind: keyof typeof stockCategories; key: string; label: string; code: string; color: string; quantity: number; status: string };
 export type CenterCount = { id: string; label: string; unit: string; book: number; physical: number; note: string; actor: string; at: string; state: string; reviewer: string | null };
 export type CenterEvent = { at: string; label: string; reason: string; delta: number | null; balance: number | null; unit: string; actor: string; note: string };
-export type Directory = { branches: { name: string; displayName?: string | null; grams: number; units: number; productUnits: number; productItems: number; shipping: number; ready: boolean; unlinked: number; low: number; recapWeek: string | null }[]; coaches: { id: string; name: string; branch: string | null; centers: string[] }[] };
+export type Directory = { branches: { name: string; color: number; displayName?: string | null; grams: number; units: number; productUnits: number; productItems: number; shipping: number; ready: boolean; unlinked: number; low: number; recapWeek: string | null }[]; coaches: { id: string; name: string; branch: string | null; centers: string[] }[] };
 export type CenterDetail = { stock: CenterStock[]; counts: CenterCount[]; history: CenterEvent[]; shipping: number; ready: boolean; snapshot: Snapshot | null; linkedRows: number[]; needs: ClassNeed[]; recap: Recap | null; low: LowReport[] };
 
 export type Recap = { week: string; actor: string; at: string };
