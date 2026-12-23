@@ -84,3 +84,15 @@ export function recapRows(detail: Pick<CenterDetail, "stock">, needs: NeedRow[])
     ...needs.find(n => n.kind === "accessory" && n.key === needLabel(s.label).toLowerCase())!, key: s.key, label: s.label, stock: s.quantity, items: 1,
   })).sort((a, b) => a.label.localeCompare(b.label, "id"));
 }
+
+export const needName = (row: Pick<NeedRow, "kind" | "label">) => row.kind === "filament" ? "Filamen " + row.label : row.label;
+
+export type AttentionRow = { need: NeedRow; reporter: string | null };
+/** Satu baris per barang yang kurang, menipis (filamen < 500 g, perlengkapan <= 5 unit), atau dilaporkan coach; yang terberat di atas. */
+export function attentionRows(needs: NeedRow[], low: LowReport[]): AttentionRow[] {
+  const weight = ({ need }: AttentionRow) => need.short > 0 ? 0 : need.stock === 0 ? 1 : 2;
+  return needs.map(need => ({ need, reporter: need.kind === "accessory" ? low.find(l => l.key === need.key)?.actor ?? null : null }))
+    .filter(({ need, reporter }) => need.status === "SHORT" || need.status === "UNLISTED" || !!reporter
+      || (need.kind === "filament" ? (need.stock ?? 500) < 500 : (need.stock ?? 6) <= 5))
+    .sort((a, b) => weight(a) - weight(b));
+}

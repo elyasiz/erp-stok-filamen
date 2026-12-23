@@ -215,6 +215,19 @@ test("coaches are grouped by home center and only open the centers they were giv
   assert.equal((await centerDirectory(admin)).branches.filter(b=>[home,extra,closed].includes(b.name)).length,3);
 });
 
+test("attention list has one row per item, shortages first", () => {
+  const {classNeeds,attentionRows}=load("center-data"), {filamentColor}=load("filament-color");
+  const accessory=(label,quantity)=>({kind:"accessory",key:label.toLowerCase(),label,code:"",color:"",quantity,status:""});
+  const need=(kind,label,workshop,regular)=>({kind,key:label.toLowerCase(),label,workshop,regular});
+  const rows=classNeeds({stock:[accessory("NFC",0),accessory("Switch",37),accessory("Tali",10),accessory("Baut",5),accessory("Ring Besi Biru",3)],linkedRows:[],
+    snapshot:{spools:[{brand:"eSun",color:"Hitam",grams:600},{brand:"eSun",color:"Hitam",grams:100},{brand:"eSun",color:"Merah",grams:499}]},
+    needs:[need("accessory","Ring Besi",20,0),need("accessory","Switch",30,null),need("accessory","Lem",2,null)]});
+  const low=[{key:"tali",actor:"Coach A",at:"2026-12-23T00:00:00Z"},{key:"nfc",actor:"Coach A",at:"2026-12-23T00:00:00Z"}];
+  assert.deepEqual(Array.from(attentionRows(rows,low),r=>[r.need.label,r.need.short,r.reporter]),
+    [["Lem",2,null],["Ring Besi",17,null],["NFC",0,"Coach A"],["Baut",0,null],["Tali",0,"Coach A"],["Merah",0,null]]);
+  assert.deepEqual(["Sky Blue","Cokelat","Coklat","Oranye","Oak (Hijau)","Tembus"].map(filamentColor),["#6fb7e8","#7b4a2c","#7b4a2c","#f0862a","#8b8f52",null]);
+});
+
 test("ring colours are one class need while stock and recap stay per item", async () => {
   const admin=(await owner()).user, branch="CENTER RING", id=nodeCrypto.randomUUID;
   const {saveCenter,centerDetail,centerDirectory}=load("center-db"), {centerCommand}=load("center-input"), {classNeeds,recapRows,recapWeek,needLabel}=load("center-data");
