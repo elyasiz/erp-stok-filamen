@@ -36,6 +36,7 @@ import InventoryUsageInfo from "./inventory-usage-info";
 import CenterView from "./center-view";
 import PrintingHub from "./printing-hub";
 import ProcurementView from "./procurement-view";
+import GuideView from "./guide-view";
 import { isStaff } from "@/lib/account-types";
 
 export type ViewId =
@@ -45,6 +46,7 @@ export type ViewId =
   | "printing-school"
   | "printing-center"
   | "procurement"
+  | "guide"
   | "receipt"
   | "usage-start"
   | "usage-active"
@@ -589,6 +591,7 @@ export function ModuleView({ view, onNavigate, usageSessionId, reports }: { repo
   if (view === "printing-school" || view === "printing-center") return <PrintingHub key={view} side={view === "printing-school" ? "school" : "center"} />;
   if (view === "inventory") return <InventoryView />;
   if (view === "procurement") return <ProcurementView />;
+  if (view === "guide") return <GuideView onNavigate={onNavigate} />;
   if (view === "receipt") return <ReceiptView />;
   if (view === "usage-start") return <UsageStartView onNavigate={onNavigate} />;
   if (view === "usage-active") return <ActiveUsageView onNavigate={onNavigate} />;

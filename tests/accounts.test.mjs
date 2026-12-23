@@ -1125,3 +1125,21 @@ test("Coach quick recap saves one folder, supports late files and never reproces
  await save(3,{...quick,marks:"0".repeat(19)+"1"});
  assert.equal((await readPrinting(coach,branch)).school.works.filter(w=>w.stage==="ready").length,17);
 });
+
+test("Panduan follows the role and opens the page that is on screen", () => {
+  const {guides,guideSteps,guideLink,guideFromHash,isGuideHash,routines}=load("guide-data");
+  assert.deepEqual(Array.from(guides,g=>g.view),["center","printing-school","printing-center","procurement"]);
+  for(const guide of guides){
+    assert.ok(guideSteps(guide,false).every(step=>!step.staff));
+    assert.ok(guideSteps(guide,true).length>guideSteps(guide,false).length);
+    assert.equal(guideFromHash(guideLink(guide.view)),guide);
+    const times=Array.from(guide.steps).flatMap(step=>step.at===undefined?[]:[step.at]);
+    assert.deepEqual(times,[...times].sort((a,b)=>a-b));
+    assert.equal(times.length>0,!!guide.video);
+    if(guide.video) for(const file of [guide.video.src,guide.video.poster]) assert.ok(readFileSync("public"+file).length>0);
+  }
+  for(const staff of [true,false]) assert.ok(routines(staff).every(r=>guides.some(g=>g.slug===r.slug)));
+  assert.equal(guideLink("reports"),"#panduan");
+  assert.equal(guideFromHash("#panduan/tidak-ada"),null);
+  assert.ok(isGuideHash("#panduan")&&isGuideHash("#panduan/stok-center")&&!isGuideHash("#panduanku"));
+});
