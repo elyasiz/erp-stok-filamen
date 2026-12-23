@@ -1,6 +1,8 @@
 import { requireUser, accessErrorResponse } from "@/lib/auth";
 import { authInput } from "@/lib/auth-route";
 import { jakartaDay } from "@/lib/accessory-data";
+import { isStaff } from "@/lib/account-types";
+import { homeCenter } from "@/lib/center-access";
 import { getAccessoryState, saveAccessory } from "@/lib/accessory-db";
 import { AccessoryError, branchName, parseAccessoryCommand, readPeriod } from "@/lib/accessory-input";
 
@@ -17,7 +19,7 @@ export async function GET(request: Request) {
     const actor = await requireUser(request);
     const query = new URL(request.url).searchParams;
     const today = jakartaDay();
-    return Response.json(await getAccessoryState(branchName(query.get("branch") ?? "BSD 2"),
+    return Response.json(await getAccessoryState(query.get("branch") ? branchName(query.get("branch")) : isStaff(actor) ? "BSD 2" : await homeCenter(actor),
       readPeriod(query.get("from") ?? today, query.get("to") ?? today), actor));
   } catch (error) { return failure(error); }
 }

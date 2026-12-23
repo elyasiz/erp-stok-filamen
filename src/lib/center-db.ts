@@ -23,8 +23,11 @@ export async function centerDirectory(actor: Actor): Promise<Directory> {
       (select count(*)::int from tidigo_procurement_requests where branch=b.name and status in ('SENT','PARTIAL')) shipping,
       (select count(*)::int from tidigo_low_items where branch=b.name) low,
       (select max(week)::text from center_recaps where branch=b.name) "recapWeek"
-      from accessory_branches b where not b.archived and (${staff} or exists(select 1 from center_coaches c where c.branch=b.name and c.user_id=${actor.id})) order by b.name`,
-    sql`select u.id,u.name,c.branch from app_users u left join center_coaches c on c.user_id=u.id where ${staff} and u.role='COACH' and u.status='ACTIVE' order by u.name`
+      from accessory_branches b where not b.archived and (${staff} or tidigo_coach_center(${actor.id},b.name))
+      order by exists(select 1 from center_coaches c where c.branch=b.name and c.user_id=${actor.id}) desc, b.name`,
+    sql`select u.id,u.name,c.branch,
+      (select coalesce(jsonb_agg(a.branch order by a.branch),'[]'::jsonb) from center_access a join accessory_branches b on b.name=a.branch and not b.archived where a.user_id=u.id) centers
+      from app_users u left join center_coaches c on c.user_id=u.id where ${staff} and u.role='COACH' and u.status='ACTIVE' order by u.name`
   ]);
   return {branches:branches as Directory["branches"],coaches:coaches as Directory["coaches"]};
 }
@@ -33,7 +36,7 @@ export async function centerDetail(branch:string,actor:Actor):Promise<CenterDeta
   const sql=accountSql();
   const [,stock,counts,history,info,linked,needs,recaps,low]=await sql.transaction([
     sql`select tidigo_center_assert(exists(select 1 from accessory_branches b where b.name=${branch} and not b.archived and
-      (${isStaff(actor)} or exists(select 1 from center_coaches c where c.branch=b.name and c.user_id=${actor.id}))),'CENTER_ACCESS')`,
+      (${isStaff(actor)} or tidigo_coach_center(${actor.id},b.name))),'CENTER_ACCESS')`,
     sql`select 'accessory' kind,item_key key,label,'' code,'' color,quantity::float8 quantity,'' status from accessory_balances where branch=${branch} and not archived
       union all select 'product',item_key,label,'','',quantity::float8,'' from center_products where branch=${branch} and not archived
       union all select 'filament',i.id::text,i.product,i.code,i.color,i.remaining_grams::float8,i.status from inventory_items i join center_spools s on s.item_id=i.id where s.branch=${branch} order by kind,label,code`,
@@ -82,7 +85,7 @@ export async function saveCenter(cmd:ReturnType<typeof centerCommand>,actor:Acto
       or name=${cmd.action === "archive" ? cmd.destination : null} order by name for update`);
   }
   q.push(sql`select tidigo_center_assert(exists(select 1 from accessory_branches where name=${branch} and not archived) and
-    (${isStaff(actor)} or exists(select 1 from center_coaches where branch=${branch} and user_id=${actor.id} for share)),'CENTER_ACCESS')`,
+    (${isStaff(actor)} or tidigo_coach_center(${actor.id},${branch})),'CENTER_ACCESS')`,
     sql`insert into center_commands(id,branch,actor_id,actor_name,data) values(${id},${branch},${actor.id},${actor.name},${data}::jsonb)`);
   if (cmd.action === "rename") {
     q.push(sql`select tidigo_center_assert(not exists(select 1 from accessory_branches where name<>${branch}
@@ -139,8 +142,6 @@ export async function saveCenter(cmd:ReturnType<typeof centerCommand>,actor:Acto
     : sql`delete from center_low_reports where branch=${branch} and item_key=${cmd.key}`);
   if(cmd.action==="use") q.push(sql`insert into accessory_commands(id,branch,actor_id,actor_name,payload) values(${id},${branch},${actor.id},${actor.name},${data}::jsonb)`,
     sql`select tidigo_accessory_post(${id},${branch},${cmd.label},${cmd.reason},${cmd.quantity},${cmd.note},null,null)`);
-  if(cmd.action==="assign") q.push(sql`select tidigo_center_assert(exists(select 1 from app_users where id=${cmd.userId} and role='COACH' and status='ACTIVE'),'CENTER_COACH')`,
-    sql`insert into center_coaches(user_id,branch) values(${cmd.userId},${branch}) on conflict(user_id) do update set branch=excluded.branch`);
   if (cmd.action === "filamentOpening") {
     q.push(sql`insert into center_openings(branch,command_id,data,applied)
       values(${branch},${id},${JSON.stringify(cmd.data)}::jsonb,false)`);

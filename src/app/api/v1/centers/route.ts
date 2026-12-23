@@ -1,6 +1,7 @@
 import { requireUser, accessErrorResponse } from "@/lib/auth";
 import { authInput } from "@/lib/auth-route";
 import { AccessoryError, branchName } from "@/lib/accessory-input";
+import { coachAccess, saveCoachAccess } from "@/lib/center-access";
 import { centerCommand } from "@/lib/center-input";
 import { centerDirectory, centerDetail, saveCenter } from "@/lib/center-db";
 export const dynamic="force-dynamic";
@@ -14,7 +15,7 @@ const conflicts:Record<string,string> = {
   CENTER_ITEM_EXISTS:"Nama barang sudah terdaftar di center ini.",
   CENTER_IN_USE:"Center masih memiliki stok, opname, atau penugasan coach.",
   CENTER_PENDING:"Masih ada pengadaan terbuka. Pilih tujuan untuk kiriman berjalan atau selesaikan pengajuan lain.",
-  CENTER_TARGET:"Center tujuan tidak tersedia.",
+  CENTER_TARGET:"Center tidak tersedia. Muat ulang halaman.",
   CENTER_NAME:"Nama center sudah digunakan.",
   CENTER_SNAPSHOT_EXISTS:"Opname awal sudah tercatat. Untuk melengkapi data, tanggal dan seluruh baris filamen harus sesuai dengan opname manual.",
   PRODUCT_SHORT:"Jumlah produk keluar melebihi saldo center.",
@@ -42,6 +43,13 @@ export async function GET(req:Request) {
   try {
     const actor=await requireUser(req), branch=new URL(req.url).searchParams.get("branch");
     return Response.json(branch?await centerDetail(branchName(branch),actor):await centerDirectory(actor),{headers:{"Cache-Control":"private, no-store"}});
+  } catch(e){return errorResponse(e);}
+}
+export async function PUT(req:Request) {
+  try {
+    const actor=await requireUser(req,["OWNER","ADMIN"]);
+    await saveCoachAccess(coachAccess(await authInput(req)),actor);
+    return Response.json({saved:true});
   } catch(e){return errorResponse(e);}
 }
 export async function POST(req:Request) {

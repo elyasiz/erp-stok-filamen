@@ -9,11 +9,13 @@ import { formatDate } from "./report-state";
 import ProcurementView, { type RequestItem } from "./procurement-view";
 import CenterNeeds from "./center-needs";
 import { CenterRecap, SpoolUsage } from "./center-recap";
+import { CenterHistory, CenterReport } from "./center-report";
 import CenterImport, { type SaveCenter } from "./center-import";
 import "./accessories.css";
 import "./center.css";
 import CenterStockEditor from "./center-stock-editor";
 import CenterManagement from "./center-management";
+import CoachAccess from "./coach-access";
 import CenterProductForm from "./center-product-form";
 import CenterFilamentOpening from "./center-filament-opening";
 
@@ -21,7 +23,6 @@ const tabs=[["Ringkasan",LayoutDashboard],[stockCategories.filament,Layers],["Ke
 const nf=new Intl.NumberFormat("id-ID");
 const unit=(s:CenterStock)=>s.kind==="filament"?"g":"unit";
 const stockName=(s:CenterStock)=>s.kind==="filament"?s.code+" · "+s.label+" "+s.color:s.label;
-const eventLabels:Record<string,string>={...movementLabels,PRODUCT_OPEN:"Saldo awal produk",PRODUCT_IN:"Produk masuk",PRODUCT_OUT:"Produk keluar",PRODUCT_COUNT:"Opname produk",HISTORICAL_RECEIPT:"Kiriman historis",CENTER_STOCKTAKE:"Koreksi opname",GRAM:"Perubahan gram",USAGE_COMPLETED:"Pemakaian filamen",SPOOL_USED:"Pemakaian filamen",SPOOL_RECEIVED:"Filamen diterima",USAGE_CORRECTION_APPROVED:"Koreksi penggunaan",STOCK_UPDATED:"Perubahan stok",STOCK_DELETED:"Spool dihapus"};
 async function read<T>(branch:string,signal:AbortSignal):Promise<T>{
   const r=await fetch("/api/v1/centers"+(branch?"?"+new URLSearchParams({branch}):""),{cache:"no-store",signal});
   const data=await r.json();if(!r.ok)throw new Error(data.message);return data;
@@ -46,7 +47,8 @@ export default function CenterView(){
   const pending=useRef({key:"",id:""}), flight=useRef(false);
   const displayName=(name:string)=>dir?.branches.find(b=>b.name===name)?.displayName || centerLabel(name);
   const defaultCenter=dir?.branches.length===1 ? dir.branches[0].name : "";
-  const selected=staff ? (branch??defaultCenter) : (dir?.branches[0]?.name??"");
+  const selected=staff ? (branch??defaultCenter) : ((dir?.branches.find(b=>b.name===branch)??dir?.branches[0])?.name??"");
+  const accessSaved=(message:string)=>{setNotice(message);setError("");setRev(v=>v+1);};
   const key=selected+"#"+rev,data=entry?.branch===selected?entry.data:null;
   useEffect(()=>{const c=new AbortController();read<Directory>("",c.signal).then(r=>{if(!c.signal.aborted)setDir(r);}).catch(e=>{if(!c.signal.aborted)setError(e.message);});return()=>c.abort();},[rev]);
   useEffect(()=>{if(!selected)return;const c=new AbortController();read<CenterDetail>(selected,c.signal).then(r=>{if(!c.signal.aborted)setEntry({branch:selected,data:r});}).catch(e=>{if(!c.signal.aborted)setError(e.message);});return()=>c.abort();},[key,selected]);
@@ -75,13 +77,14 @@ export default function CenterView(){
   const week=recapWeek(), recapDue=!!data?.ready && accessories.length>0 && (data.recap?.week??"")<week.start;
   const last=data?.counts.filter(r=>r.state==="APPROVED").sort((a,b)=>b.at.localeCompare(a.at))[0];
   return <div className="acc-workspace center-workspace"><div className="module-heading"><div><h1>Stok Center</h1><p>{selected?displayName(selected):"Persediaan filamen, perlengkapan kelas, dan produk TIDIGO per center."}</p></div>
-    {staff && <label className="acc-branch"><MapPin size={17}/>Center<select aria-label="Pilih center" disabled={busy} value={selected} onChange={e=>choose(e.target.value)}><option value="">Semua center</option>{dir?.branches.map(b=><option key={b.name} value={b.name}>{displayName(b.name)}</option>)}</select></label>}</div>
+    {(staff || (dir?.branches.length??0)>1) && <label className="acc-branch"><MapPin size={17}/>Center<select aria-label="Pilih center" disabled={busy} value={selected} onChange={e=>choose(e.target.value)}>{staff && <option value="">Semua center</option>}{dir?.branches.map(b=><option key={b.name} value={b.name}>{displayName(b.name)}</option>)}</select></label>}</div>
     {error && <p className="acc-message acc-error" role="alert">{error} <button className="acc-text" onClick={()=>{setError("");setRev(v=>v+1);}}>Muat ulang</button></p>}
     {notice && <p className="acc-message" role="status">{notice}</p>}
     {!dir && !error && <p role="status">Memuat center…</p>}
     {dir && !selected && (staff?<><section className="acc-panel"><h2>Semua center</h2><div className="acc-scroll"><table className="acc-table"><thead><tr><th>Center</th><th>Stok filamen</th><th>Perlengkapan kelas</th><th>Produk TIDIGO</th><th>Kiriman berjalan</th></tr></thead><tbody>
     {dir.branches.map(b=><tr key={b.name}><td><button className="acc-text" onClick={()=>choose(b.name)}>{displayName(b.name)}</button></td><td>{nf.format(b.grams)} g{b.unlinked>0 && <small>{b.unlinked} gulungan</small>}</td><td>{b.ready?nf.format(b.units)+" unit":"Belum disahkan"}{b.low>0 && <small>{b.low} barang dilaporkan hampir habis</small>}{b.ready && (b.recapWeek??"")<week.start && <small>Rekap {week.label} belum diisi</small>}</td><td>{b.productItems ? nf.format(b.productUnits)+" unit" : "Belum ada produk"}</td><td>{b.shipping}</td></tr>)}</tbody></table></div></section>
-    <details className="acc-panel"><summary>Tambah center</summary><form className="acc-form" onSubmit={async e=>{e.preventDefault();const name=String(new FormData(e.currentTarget).get("name")).trim().replace(/\s+/g," ").toUpperCase();if(await save({action:"create",branch:name},"Center tersedia."))choose(name);}}><label>Nama center<input required maxLength={60} name="name"/></label><button disabled={busy} className="button primary">Simpan center</button></form></details></>:<p className="acc-panel">Akun Anda belum terhubung ke center. Minta Admin Stok memilih akun Anda di Penugasan coach.</p>)}
+    <section className="acc-panel"><h2>Coach per center</h2><CoachAccess dir={dir} displayName={displayName} onSaved={accessSaved}/></section>
+    <details className="acc-panel"><summary>Tambah center</summary><form className="acc-form" onSubmit={async e=>{e.preventDefault();const name=String(new FormData(e.currentTarget).get("name")).trim().replace(/\s+/g," ").toUpperCase();if(await save({action:"create",branch:name},"Center tersedia."))choose(name);}}><label>Nama center<input required maxLength={60} name="name"/></label><button disabled={busy} className="button primary">Simpan center</button></form></details></>:<p className="acc-panel">Akun Anda belum terhubung ke center. Minta Admin Stok mengatur akses Anda di Stok Center, bagian Coach per center.</p>)}
     {selected && !data && !error && <p role="status">Memuat stok {displayName(selected)}…</p>}
     {data && <div key={selected} className="center-sections">
     <nav className="acc-tabs" aria-label="Bagian stok center">{tabs.map(([title,Icon])=><button key={title} aria-current={tab===title?"page":undefined} className={tab===title?"active":""} onClick={()=>{setTab(title);setAction("");setSearch("");}}><Icon size={16}/>{title}</button>)}</nav>
@@ -108,7 +111,7 @@ export default function CenterView(){
       <p>Perlengkapan tersisa 5 unit atau kurang · {lowItems.length?lowItems.map(s=>s.label+" ("+s.stock+")").join(", "):"Tidak ada pada stok terdaftar"}</p>
       <p>Opname terakhir · {last?formatDate(last.at):data.snapshot?data.snapshot.day+" (dokumen awal)":"Belum ada"}</p></section>
       {staff && <CenterManagement current={{name:selected,label:displayName(selected)}} choices={(dir?.branches??[]).map(b=>({name:b.name,label:displayName(b.name)}))} shipping={data.shipping} busy={busy} save={save} onRemoved={()=>choose("")}/>}
-      {staff && <details className="acc-panel"><summary>Penugasan coach</summary><form className="acc-form" onSubmit={async e=>{e.preventDefault();await save({action:"assign",userId:new FormData(e.currentTarget).get("coach")},"Penugasan coach diperbarui.");}}><label>Coach untuk {displayName(selected)}<select required name="coach" defaultValue=""><option value="">Pilih akun coach</option>{dir?.coaches.map(c=><option value={c.id} key={c.id}>{c.name} · {c.branch?displayName(c.branch):"Belum ditugaskan"}</option>)}</select></label><button className="button secondary" disabled={busy}>Simpan penugasan</button></form></details>}</>}
+      {staff && dir && <details className="acc-panel"><summary>Coach center ini</summary><CoachAccess key={selected} dir={dir} center={selected} displayName={displayName} onSaved={accessSaved}/></details>}</>}
     {category==="accessory" && <CenterNeeds low={data.low} rows={needs} staff={staff} busy={busy} save={save} onRequest={item=>{setAsk(item);setAction("Ajukan barang");setTab("Ringkasan");}}/>}
     {category && <>{staff && <CenterStockEditor key={category} kind={category} data={data} busy={busy} save={save}/>}{category!=="accessory" && <label className="acc-form">Cari {category==="filament"?"filamen":"produk TIDIGO"}<input type="search" value={search} onChange={e=>setSearch(e.target.value)}/></label>}
       {(category==="product" || category==="filament" && spools.length>0) && <section className="acc-panel"><h2>{category==="filament"?"Filamen TIGOLAB yang terhubung":stockCategories[category]}</h2>
@@ -123,7 +126,7 @@ export default function CenterView(){
         <div className="acc-scroll"><table className="acc-table"><thead><tr><th>Perlengkapan</th><th>Stok Awal di Excel</th><th>Kiriman {data.snapshot.deliveryDay}</th></tr></thead>
         <tbody>{data.snapshot.accessories.filter(r=>r.label.toLowerCase().includes(search.toLowerCase())).map(r=><tr key={r.label}><td>{r.label}</td><td>{r.physical}</td><td>{r.delivery}</td></tr>)}</tbody></table></div></section>}
       {category==="filament" && data.snapshot && <section className="acc-panel"><h2>Gulungan di center</h2><p>Tulis nomor gulungan di spool supaya coach memilih gulungan yang benar.</p><div className="acc-scroll"><table className="acc-table"><thead><tr><th>Gulungan</th><th>Merek / warna</th><th>Sisa</th><th>Status</th></tr></thead><tbody>{data.snapshot.spools.map((s,i)=>!s.deleted && (s.brand+" "+s.color).toLowerCase().includes(search.toLowerCase()) && <tr key={i}><td>{i+1}</td><td>{s.brand} · {s.color}</td><td>{nf.format(s.grams)} g</td><td>{data.linkedRows.includes(i+1)?"Terhubung ke TIGOLAB":s.grams===0?"Habis":s.grams<500?"Hampir habis":"Tersedia"}</td></tr>)}</tbody></table></div></section>}</>}
-    {tab==="Riwayat Stok" && <section className="acc-panel"><h2>Riwayat stok center</h2>{data.history.length?<div className="acc-scroll"><table className="acc-table"><thead><tr><th>Waktu WIB / PIC</th><th>Barang / kegiatan</th><th>Perubahan</th><th>Saldo akhir</th></tr></thead><tbody>{data.history.map((r,i)=><tr key={i}><td>{formatDate(r.at)}<small>{r.actor}</small></td><td>{r.label}<small>{eventLabels[r.reason]??r.reason} · {r.note}</small></td><td>{r.delta==null?"Sudah termasuk opname":nf.format(r.delta)+" "+r.unit}</td><td>{r.balance==null?"—":nf.format(r.balance)+" "+r.unit}</td></tr>)}</tbody></table></div>:<p className="acc-empty">Belum ada riwayat stok.</p>}</section>}
+    {tab==="Riwayat Stok" && <><CenterHistory history={data.history}/>{staff && data.ready && <CenterReport key={selected} branch={selected}/>}</>}
     {tab==="Stok Opname" && <>{staff && <CenterImport snapshot={data.snapshot?.accessories.length ? data.snapshot : null} ready={data.ready} busy={busy} save={save}/>}
       <section className="acc-panel"><h2>Catat hasil hitung fisik</h2><StockCountForm stock={data.stock} busy={busy} save={save}/></section><section className="acc-panel"><h2>Pemeriksaan hasil opname</h2>
       {!data.counts.length && <p className="acc-empty">Belum ada hasil hitung yang diajukan.</p>}

@@ -19,7 +19,7 @@ const buttons: Record<NextAction, string> = { approve: "Setujui", reject: "Tolak
 const confirmations: Record<NextAction, string> = { approve: "Simpan persetujuan", reject: "Simpan penolakan", ship: "Simpan pengiriman", receive: "Simpan penerimaan" };
 const number = new Intl.NumberFormat("id-ID");
 
-function RequestForm({ centers, center, fixed, item, busy, onClose, save }: { fixed?: boolean; item?: RequestItem; centers: string[]; center: string; busy: boolean; onClose: () => void; save: Save }) {
+function RequestForm({ centers, center, fixed, manager, item, busy, onClose, save }: { fixed?: boolean; manager: boolean; item?: RequestItem; centers: string[]; center: string; busy: boolean; onClose: () => void; save: Save }) {
   const [category, setCategory] = useState<Category>(item?.category ?? "ACCESSORY");
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -31,7 +31,8 @@ function RequestForm({ centers, center, fixed, item, busy, onClose, save }: { fi
     <button className="acc-icon" type="button" disabled={busy} onClick={onClose} aria-label="Tutup formulir"><X size={17} /></button></div>
     <form onSubmit={submit}><fieldset disabled={busy} className="acc-form proc-form">
       <div className="acc-columns">
-        <label>Center tujuan<input autoFocus name="branch" readOnly={fixed} required maxLength={60} list="proc-centers" defaultValue={center} placeholder="Pilih atau ketik nama center" /></label>
+        <label>Center tujuan{manager || fixed ? <input autoFocus name="branch" readOnly={fixed} required maxLength={60} list="proc-centers" defaultValue={center} placeholder="Pilih atau ketik nama center" />
+          : <select autoFocus name="branch" required defaultValue={center || (centers.length === 1 ? centers[0] : "")}><option value="">Pilih center</option>{centers.map(name => <option key={name}>{name}</option>)}</select>}</label>
         <datalist id="proc-centers">{centers.map(name => <option key={name} value={name} />)}</datalist>
         <label>Kategori barang<select value={category} onChange={e => setCategory(e.target.value as Category)}>
           {Object.entries(categoryLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
@@ -74,8 +75,8 @@ function RequestDetail({ row, manager, busy, save }: { row: ProcurementRow; mana
       <li key={i}><strong>{actionLabels[event.action]}{event.quantity != null && ` · ${number.format(event.quantity)} ${row.unit}`}</strong>
         <span>{event.actor} · {formatDate(event.at)} WIB</span>{event.note && event.action !== "submit" && <p>{event.note}</p>}</li>)}</ol></section>
     {row.needsOpening && canReceive(row.status) && <div className="proc-handoff">
-      {manager ? <span>Sebelum penerimaan pertama, buka <a className="acc-text" href="#stok-aksesori">Stok aksesori</a>, pilih {row.branch}, lalu isi saldo awal.</span> :
-        <span>Minta Admin Stok atau Owner mengisi saldo awal aksesori {row.branch} sebelum mengonfirmasi penerimaan.</span>}</div>}
+      {manager ? <span>Sebelum penerimaan pertama, buka <a className="acc-text" href="#stok-center">Stok Center</a>, pilih {row.branch}, lalu isi stok awal di Kebutuhan Kelas, bagian Kelola barang.</span> :
+        <span>Minta Admin Stok atau Owner mengisi stok awal perlengkapan {row.branch} sebelum mengonfirmasi penerimaan.</span>}</div>}
     {action ? <form onSubmit={submit}><fieldset disabled={busy} className="acc-form proc-action">
       <h3>{buttons[action]} · {row.number}</h3>
       {action === "receive" && <label>Jumlah yang tiba ({row.unit})<input autoFocus required name="quantity" type="number" min="1" max={remaining} step="1" defaultValue={remaining} />
@@ -151,7 +152,7 @@ export default function ProcurementView({ fixedCenter, initialAction, initialIte
       {!form && <button className="button primary" disabled={busy} onClick={() => { setForm(true); setExpanded(""); setError(""); setNotice(""); }}><Plus size={17} />Ajukan barang</button>}</div>
     {notice && <div role="status" className="acc-message">{notice}</div>}
     {error && <div role="alert" className="acc-message acc-error">{error}</div>}
-    {form && <RequestForm item={initialItem} fixed={!!fixedCenter} centers={centers} center={center} busy={busy} save={save} onClose={() => { setForm(false); setError(""); }} />}
+    {form && <RequestForm item={initialItem} manager={manager} fixed={!!fixedCenter} centers={centers} center={center} busy={busy} save={save} onClose={() => { setForm(false); setError(""); }} />}
     <section className="acc-panel">
       <div className="acc-section-head"><h2>{manager ? "Daftar pengajuan" : "Pengajuan saya"}</h2>
         <button type="button" disabled={busy} className="acc-icon" onClick={() => { setRevision(v => v + 1); setError(""); }} aria-label="Muat ulang daftar"><RefreshCw size={17} /></button></div>

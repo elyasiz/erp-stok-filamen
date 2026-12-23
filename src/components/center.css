@@ -28,3 +28,13 @@
 .center-recap-due{display:flex;flex-wrap:wrap;gap:.75rem;align-items:center;justify-content:space-between}
 @media(max-width:700px){.center-recap-row{grid-template-columns:1fr 1fr}.center-recap-row>div,.center-recap-row p{grid-column:1/-1}}
 .center-recap-form{scroll-margin-top:9rem}
+.coach-access section{padding:.9rem 0;border-top:1px solid var(--line)}
+.coach-access h3{margin:0 0 .35rem;font-size:1rem}
+.coach-access h3 small{font-weight:400;color:#4d5868}
+.coach-access p{margin:.35rem 0;line-height:1.5}
+.coach-access ul{list-style:none;margin:0;padding:0}
+.coach-access li{padding:.45rem 0}
+.coach-access-row{display:flex;align-items:center;justify-content:space-between;gap:1rem}
+.coach-access-row strong,.coach-access-row small{display:block}
+.coach-access-form fieldset{border:0;margin:0;padding:0;display:grid;gap:.5rem}
+.coach-access-form legend{margin-bottom:.4rem;padding:0;font-weight:600}

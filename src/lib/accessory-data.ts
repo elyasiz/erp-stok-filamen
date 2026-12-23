@@ -19,7 +19,7 @@ export type StockLine = { label: string; quantity: number };
 export type LedgerLine = { id: string; at: string; label: string; reason: Reason; delta: number; after: number; actor: string; note: string };
 export type SupplyRequest = StockLine & { id: string; at: string; received: number; actor: string; note: string; status: ProcurementStatus };
 export type AccessoryState = {
-  branches: string[]; ready: boolean; stock: StockLine[]; ledger: LedgerLine[]; needs: SupplyRequest[];
+  branch: string; branches: string[]; ready: boolean; stock: StockLine[]; ledger: LedgerLine[]; needs: SupplyRequest[];
   report: (BranchReport & { at: string; actor: string; id: string }) | null;
 };
 
@@ -37,34 +37,6 @@ export function summarizeUsage(ledger: LedgerLine[]) {
     totals.set(key, row);
   }
   return [...totals.values()].sort((a, b) => a.label.localeCompare(b.label, "id") || b.units - a.units);
-}
-
-function importedLabel(raw: string) {
-  const label = raw.trim().replace(/\s+/g, " ").replace(/\s+sisa warna\s+/i, " · ")
-    .replace(/mentossori/ig, "Montessori").replace(/(keychain)\s*\+\s*(?:rp\.?\s*)?5[.,]?000\b/i, "Keychain +Rp5.000");
-  return initialCatalog.find(item => item.toLowerCase() === label.toLowerCase()) ?? label;
-}
-
-// A pasted report is always an editable draft. Accept only item lines with an explicit quantity separator.
-export function readWhatsAppReport(source: string) {
-  const items: { label: string; quantity: string }[] = [];
-  const notes: string[] = [];
-  const skipped: string[] = [];
-  let longCount = "", shortCount = "";
-  for (const line of source.split(/\r?\n/).map(s => s.trim()).filter(Boolean)) {
-    const students = line.match(/(\d+)\s*murid\b/i);
-    if (students && /\b8\s*sesi\b/i.test(line)) { longCount = students[1]; continue; }
-    if (students && /\b1\s*[/–-]\s*2\s*sesi\b/i.test(line)) { shortCount = students[1]; continue; }
-    const item = line.match(/^(?:\d+\s*[.)]\s*|[-•]\s*)?(.{1,90}?)\s*(?:=>|→|:)\s*(\d+)(?:\s*(?:pcs|unit|buah)\b)?\s*(?:\((.+)\))?\s*$/i);
-    if (!item) {
-      if (/^\d+\s*[.)]|=>|→/.test(line)) skipped.push(line);
-      continue;
-    }
-    const label = importedLabel(item[1]);
-    items.push({ label, quantity: item[2] });
-    if (item[3]) notes.push(`${label} — ${item[3].trim()}`);
-  }
-  return { items, longCount, shortCount, note: notes.join("\n"), skipped };
 }
 
 export function branchSummary(branch: string, state: AccessoryState, from: string, to: string) {
