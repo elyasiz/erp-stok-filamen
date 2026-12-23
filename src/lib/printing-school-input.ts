@@ -172,7 +172,7 @@ export function applySchool(board:Board,cmd:SchoolAction,id:string,actor:Actor,n
     const names=cmd.student.split(/\r?\n/).map(n=>n.trim()).filter(Boolean);
     if(!names.length || (cmd.target && names.length!==1)) invalid("Periksa daftar murid.");
     const roster=works.filter(w=>w.lessonId===cmd.lessonId && w!==work);
-    if(roster.length+names.length>lesson.learners) invalid("Daftar melebihi jumlah murid. Ubah jumlah murid di Kalender Sekolah.");
+    if(roster.length+names.length>lesson.learners) invalid("Daftar melebihi jumlah murid. Ubah jumlah murid di Kalender.");
     const unique=new Set([...roster.map(w=>w.student),...names].map(n=>n.toLowerCase()));
     if(unique.size!==roster.length+names.length) invalid("Nama murid sama dalam satu sesi. Gunakan kode yang berbeda.");
     const input={lessonId:cmd.lessonId,title:cmd.title,link:cmd.link,grams:cmd.grams,...stamp};

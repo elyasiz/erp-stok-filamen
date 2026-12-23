@@ -1,24 +1,29 @@
-import {useState, type ReactNode} from "react";
+import {useEffect, useRef, useState, type ReactNode} from "react";
 import {ArrowRight, CalendarDays, ChevronRight, ClipboardCheck, ClipboardList, Clock3, ExternalLink,
   FileChartColumn, GraduationCap, LayoutDashboard, Pencil, Plus, Printer, Settings2, Trash2} from "lucide-react";
-import {clock, schedule, wibInput, type Action, type PrintData} from "@/lib/printing";
+import {clock, schedule, sideOf, wibInput, type Action, type PrintData} from "@/lib/printing";
 import {dateLabel, dayNames, dayOf, dueDate, emptySchool, periods, stages, totals,
   windowMinutes, type Stage, type Work, type Lesson} from "@/lib/printing-school";
 import type {Editor} from "./printing-dialog";
 
 const pages=[
-  ["today","Kelas Hari Ini",ClipboardList],
-  ["home","Dashboard",LayoutDashboard],["calendar","Kalender Sekolah",CalendarDays],
-  ["projects","Proyek Murid",GraduationCap],["queue","Antrean Printer",Printer],
+  ["today","Hari Ini",ClipboardList],
+  ["home","Ringkasan",LayoutDashboard],["calendar","Kalender",CalendarDays],
+  ["projects","Proyek Murid",GraduationCap],["queue","Antrean Cetak",Printer],
   ["qc","QC & Serah Terima",ClipboardCheck],["reports","Laporan",FileChartColumn],
 ] as const;
 export type Page=typeof pages[number][0];
 export function SchoolNav({page,go}:{page:Page;go:(p:Page)=>void}){
-  return <nav className="ps-nav" aria-label="Menu Printing Hub">{pages.map(([key,label,Icon])=>
+  const nav=useRef<HTMLElement>(null);
+  useEffect(()=>{
+    const bar=nav.current,item=bar?.querySelector("[aria-pressed=true]");
+    if(bar&&item)bar.scrollLeft+=item.getBoundingClientRect().left-bar.getBoundingClientRect().left-(bar.clientWidth-item.clientWidth)/2;
+  },[page]);
+  return <nav ref={nav} className="ps-nav" aria-label="Menu Printing Hub Sekolah">{pages.map(([key,label,Icon])=>
     <button key={key} aria-pressed={page===key} onClick={()=>go(key)}><Icon size={17}/>{label}</button>)}</nav>;
 }
 type Props={board:PrintData;now:number;open:(e:Editor)=>void;send:(a:Action)=>void;busy:boolean;staff:boolean;
-  page:Page;go:(page:Page,lesson?:string,after?:boolean)=>void;filter:string;select:(id:string)=>void};
+  page:Page;go:(page:Page,lesson?:string)=>void;filter:string;select:(id:string)=>void};
 const stamp=(ms:number)=>wibInput(ms).slice(11);
 const lessonName=(l:Lesson)=>l.school+" · "+l.group;
 const activeQC=(w:Work)=>["qc","approved","handed","delivered"].includes(w.stage);
@@ -39,17 +44,16 @@ function LessonSummary({l,board,now,go}:{l:Lesson}&Pick<Props,"board"|"now"|"go"
 function Overview({board,now,staff,go,open,busy}:Props){
   const {hours:h,lessons,works}=board.school??emptySchool();
   const plans=board.printers.map(p=>schedule(p,board.jobs,now,h));
-  const late=plans.flatMap(p=>p.slots).filter(s=>s.late).length;
   const capacity=board.printers.reduce((sum,p)=>sum+windowMinutes(h).reduce((n,m)=>n+Math.floor(m/(h.estimate+p.gap)),0),0);
   const sums=totals(works);
   const upcoming=lessons.filter(l=>works.filter(w=>w.lessonId===l.id&&w.stage==="delivered").length<l.learners)
     .sort((a,b)=>a.delivery.localeCompare(b.delivery));
   const actions=[
-    ["Proyek murid",works.length,GraduationCap,"slate","projects"],["Dalam antrean",board.jobs.length,Printer,"blue","queue"],
-    ["Setelah kelas",late,Clock3,"orange","queue"],["QC & distribusi",sums.pending,ClipboardCheck,"green","qc"],
+    ["Proyek murid",works.length,GraduationCap,"slate","projects"],["Siap cetak",sums.ready,Clock3,"orange","projects"],
+    ["Dalam antrean",board.jobs.filter(j=>sideOf(j)==="school").length,Printer,"blue","queue"],["QC & distribusi",sums.pending,ClipboardCheck,"green","qc"],
   ] as const;
   return <>
-    <div className="ph-stats ps-stats">{actions.map(([label,n,Icon,tone,page])=><button key={label} onClick={()=>go(page,"",tone==="orange")}>
+    <div className="ph-stats ps-stats">{actions.map(([label,n,Icon,tone,page])=><button key={label} onClick={()=>go(page)}>
       <span className={"ph-badge "+tone}><Icon size={21}/></span><span><small>{label}</small><b>{n}</b></span></button>)}</div>
     <div className="ps-split">
       <section className="ph-panel">
@@ -73,7 +77,7 @@ function Overview({board,now,staff,go,open,busy}:Props){
       <button className="ph-link" onClick={()=>go("queue")}>Buka antrean<ArrowRight size={15}/></button></header>
       {plans.length?<div className="ps-machines">{plans.map(({printer:p,active,slots,free})=>
         <button key={p.id} onClick={()=>go("queue")}><span className="ph-machine"><Printer size={19}/></span>
-          <span><strong>{p.name}</strong><small>{active?"Mencetak · "+active.project:slots.length?"Mulai "+clock(slots[0].start,now):free>now?"Jeda hingga "+clock(free,now):"Siap digunakan"}</small></span></button>)}</div>:
+          <span><strong>{p.name}</strong><small>{active?"Mencetak "+active.project+(sideOf(active)==="center"?" (center)":""):slots.length?"Mulai "+clock(slots[0].start,now):free>now?"Jeda hingga "+clock(free,now):"Siap digunakan"}</small></span></button>)}</div>:
         <div className="ph-idle"><p>Belum ada printer di center ini.</p>{staff&&<button disabled={busy} className="ph-link" onClick={()=>open({kind:"printer"})}><Plus size={16}/>Tambah printer</button>}</div>}
     </section>
   </>;
@@ -128,7 +132,7 @@ export default function SchoolPage(props:Props){
   const scope=works.filter(w=>!active || w.lessonId===active.id);
   const rows=scope.filter(w=>(!qc||activeQC(w))&&(!status||w.stage===status)&&
     (w.student+" "+w.title).toLowerCase().includes(query.trim().toLowerCase()));
-  const title=calendar?"Kalender Sekolah":qc?"QC & Serah Terima":reports?"Laporan produksi":"Proyek Murid";
+  const title=calendar?"Kalender sekolah":qc?"QC & Serah Terima":reports?"Laporan produksi":"Proyek Murid";
   const addLesson=<button className="button primary" disabled={busy} onClick={()=>open({kind:"lesson"})}><Plus size={16}/>Tambah sesi</button>;
   const addWork=<button className="button primary" disabled={busy} onClick={()=>open({kind:"work",lessonId:active?.id})}><Plus size={16}/>Tambah proyek</button>;
   if(!lessons.length)return <section className="ph-empty"><CalendarDays size={32}/><h2>{title}</h2>

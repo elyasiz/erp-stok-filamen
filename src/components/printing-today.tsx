@@ -26,9 +26,9 @@ export function Today({board,now,name,staff,open,go,busy}:Context & {
       </div>
     </div>
     {!shown.length&&<div className="ph-empty"><CalendarDays/><h3>Belum ada kelas {all?"di center ini":"atas nama Anda"}</h3>
-      <p>{dateLabel(date)} · {all?"Cek jadwal desain dan pembagian di kalender.":"Nama coach mengikuti isian di Kalender Sekolah."}</p>
+      <p>{dateLabel(date)} · {all?"Cek jadwal desain dan pembagian di kalender.":"Nama coach mengikuti isian di Kalender."}</p>
       {!all&&rows.length?<button className="button primary" onClick={()=>setAll(true)}>Lihat semua kelas center</button>:
-      <button className="button secondary" onClick={()=>go("calendar")}>Kalender Sekolah</button>}</div>}
+      <button className="button secondary" onClick={()=>go("calendar")}>Buka kalender</button>}</div>}
     {shown.map(l=>{
       const list=works.filter(w=>w.lessonId===l.id);
       const delivery=l.delivery===date;

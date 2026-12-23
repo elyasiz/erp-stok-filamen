@@ -14,6 +14,9 @@ export type PrintData = Board & {
   revision: number; branch: string; now: number;
   centers: {name: string; color: number; displayName: string | null}[]; history: RecordedPlate[];
 };
+/** Plate sekolah selalu berisi proyek murid (items); sisanya cetakan kelas di center. */
+export type Side = "school" | "center";
+export const sideOf = (job: Plate): Side => job.items ? "school" : "center";
 export type Slot = { job: Plate; start: number; end: number; late: boolean };
 export type Action = SchoolAction | (
   | { action: "printer"; name: string; gap: number; target?: string }
