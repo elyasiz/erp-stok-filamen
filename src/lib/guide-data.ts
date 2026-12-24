@@ -67,13 +67,16 @@ export const guides: Guide[] = [
     summary: "Meminta barang baru untuk center dan mencatat saat barangnya tiba.",
     steps: [
       { title: "Tekan Ajukan barang", text: "Ajukan paling lambat 14 hari sebelum barangnya dibutuhkan." },
-      { title: "Isi kebutuhannya", text: "Pilih center dan kategori, lalu isi nama barang, jumlah, tanggal, dan alasannya. Akhiri dengan Kirim pengajuan." },
+      { title: "Isi kebutuhannya", text: "Pilih untuk Workshop, Reguler, atau Nonkelas. Setelah itu isi center, jenis dan nama barang, jumlah, tanggal, dan alasannya. Akhiri dengan Kirim pengajuan." },
       { title: "Pantau statusnya", text: "Statusnya berubah dari Diajukan, Disetujui, sampai Dikirim. Tekan pengajuannya untuk melihat riwayat." },
-      { title: "Catat penerimaan", text: "Setelah barang tiba, isi jumlah yang benar-benar datang. Filamen, aksesori, dan produk langsung menambah stok center." },
+      { title: "Catat penerimaan", text: "Setelah barang tiba, isi jumlah yang benar-benar datang. Filamen, perlengkapan, dan produk langsung menambah stok center." },
       { title: "Setujui atau tolak", text: "Buka pengajuan berstatus Diajukan. Kalau ditolak, alasannya wajib diisi.", staff: true },
       { title: "Catat pengiriman", text: "Tekan saat barangnya dikirim ke center, supaya coach bisa mencatat penerimaan.", staff: true },
+      { title: "Tentukan kelas", text: "Untuk pengajuan lama yang bertanda Belum ditentukan, pilih Workshop, Reguler, atau Nonkelas. Kalau salah pilih, tekan Ubah kelas.", staff: true },
     ],
     questions: [
+      { ask: "Barangnya untuk Workshop dan Reguler sekaligus?", answer: "Buat dua pengajuan supaya jumlah tiap kelas jelas. Setelah tiba, stoknya tetap satu rak dan boleh dipakai kelas mana pun." },
+      { ask: "Apa itu Nonkelas?", answer: "Kebutuhan center yang tidak dipakai di kelas, misalnya kotak penyimpanan atau alat kebersihan." },
       { ask: "Kenapa tanggal yang lebih cepat tidak bisa dipilih?", answer: "Pengajuan mengikuti aturan H-14, jadi tanggal paling awal adalah 14 hari dari hari ini." },
       { ask: "Barangnya datang sebagian?", answer: "Isi jumlah yang datang dahulu. Sisanya bisa dicatat lagi saat kiriman berikutnya tiba." },
       { ask: "Tombol Catat penerimaan belum ada?", answer: "Barangnya belum dicatat dikirim, atau stok awal perlengkapan center belum diisi Admin." },

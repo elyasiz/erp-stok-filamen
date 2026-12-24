@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { needName as title, type LowReport, type NeedKind, type NeedRow } from "@/lib/center-data";
+import { needName as title, needPurpose, type LowReport, type NeedKind, type NeedRow } from "@/lib/center-data";
 import type { SaveCenter } from "./center-import";
 import type { RequestItem } from "./procurement-view";
 import { Swatch } from "./center-spools";
@@ -61,7 +61,7 @@ export default function CenterNeeds({rows, low, staff, busy, save, onRequest}: {
         {total>0 && <><i className={r.short>0 ? "short" : undefined}><i style={{width:Math.min(100,(r.stock ?? 0)/total*100)+"%"}}/></i><small>{split(r)}</small></>}</div>
       <span className={"center-need-status "+r.status.toLowerCase()}>{r.status==="SHORT" ? "Kurang "+nf.format(r.short)+" "+unit(r.kind) : r.status==="ENOUGH" ? "Cukup" : r.status==="UNLISTED" ? "Belum ada di stok" : "Belum diisi"}</span>
       <div className="center-need-actions">
-        {(r.status==="SHORT" || r.status==="UNLISTED") && <button className="center-mini strong" aria-label={"Ajukan "+title(r)} onClick={()=>onRequest({category:r.kind==="filament"?"FILAMENT":"ACCESSORY",label:title(r)})}>Ajukan</button>}
+        {(r.status==="SHORT" || r.status==="UNLISTED") && <button className="center-mini strong" aria-label={"Ajukan "+title(r)} onClick={()=>onRequest({category:r.kind==="filament"?"FILAMENT":"ACCESSORY",label:title(r),purpose:filter==="workshop"?"WORKSHOP":filter==="regular"?"REGULAR":needPurpose(r)})}>Ajukan</button>}
         {staff && <button className="center-mini" disabled={busy} aria-expanded={editing===id(r)} aria-label={"Atur kebutuhan "+title(r)} onClick={()=>setEditing(editing===id(r)?"":id(r))}>Atur</button>}
         {r.kind==="accessory" && r.stock!==null && <button className="center-mini" disabled={busy} aria-label={(report?"Batalkan laporan ":"Laporkan hampir habis ")+title(r)} onClick={()=>void save({action:"low",key:r.key,active:!report},report?"Laporan dibatalkan.":title(r)+" dilaporkan hampir habis.")}>{report?"Batalkan laporan":"Lapor menipis"}</button>}</div></div>
       {staff && editing===id(r) && <NeedForm row={r} filter={filter} busy={busy} save={save} onClose={()=>setEditing("")}/>}

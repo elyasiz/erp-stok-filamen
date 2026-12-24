@@ -6,7 +6,7 @@ import { ensureProductSchema } from "./center-products";
 import { AccessoryError } from "./accessory-input";
 import { isStaff, type Actor } from "./account-types";
 import { accountSql } from "./audit-db";
-import { canReceive, procurementDateMessage, procurementLeadDays, type ProcurementPage } from "./procurement-data";
+import { canReceive, procurementDateMessage, procurementLeadDays, type ProcurementPage, type PurposeFilter } from "./procurement-data";
 import type { ProcurementCommand, procurementFilter } from "./procurement-input";
 
 let schema: Promise<void> | null = null;
@@ -16,6 +16,8 @@ async function ensureProcurementSchema() {
     const sql = accountSql();
     schema = sql.transaction([
       sql`select pg_advisory_xact_lock(13826396)`,
+      // Kolom dibaca langsung dari tabelnya; view lama sengaja tidak diubah supaya versi aplikasi sebelumnya tetap berjalan.
+      sql`alter table accessory_needs add column if not exists purpose text check (purpose in ('WORKSHOP','REGULAR','NON_CLASS'))`,
       sql`create or replace function tidigo_procurement_change(p_command uuid, p_request uuid, p_action text,
         p_actor uuid, p_staff boolean, p_quantity integer, p_note text) returns void language plpgsql as $body$
         declare req record; receipt_note text;
@@ -60,14 +62,22 @@ export async function saveProcurement(command: ProcurementCommand, actor: Actor)
   const staff = isStaff(actor);
   const queries = [];
   if (command.action === "submit") {
-    const { branch, label, quantity, unit, neededOn, category } = command;
+    const { branch, label, quantity, unit, neededOn, category, purpose } = command;
     queries.push(
       sql`insert into accessory_branches(name) values(${branch}) on conflict do nothing`,
       sql`insert into accessory_commands(id,branch,actor_id,actor_name,payload)
         values(${id},${branch},${actor.id},${actor.name},${payload}::jsonb)`,
-      sql`insert into accessory_needs(id,branch,label,quantity,unit,needed_on,category,stage)
-        select id,branch,${label},${quantity},${unit},tidigo_procurement_due(${neededOn}::date,at,${procurementLeadDays}),${category},'SUBMITTED'
+      sql`insert into accessory_needs(id,branch,label,quantity,unit,needed_on,category,purpose,stage)
+        select id,branch,${label},${quantity},${unit},tidigo_procurement_due(${neededOn}::date,at,${procurementLeadDays}),${category},${purpose},'SUBMITTED'
         from accessory_commands where id=${id}`,
+    );
+  } else if (command.action === "classify") {
+    queries.push(
+      sql`select tidigo_center_assert(${staff},'PROCUREMENT_STAFF')`,
+      sql`insert into accessory_commands(id,branch,actor_id,actor_name,payload)
+        select ${id},branch,${actor.id},${actor.name},${payload}::jsonb from accessory_needs where id=${command.requestId}::uuid`,
+      sql`select tidigo_center_assert(exists(select 1 from accessory_commands where id=${id}::uuid),'PROCUREMENT_NOT_FOUND')`,
+      sql`update accessory_needs set purpose=${command.purpose} where id=${command.requestId}::uuid`,
     );
   } else {
     queries.push(
@@ -102,16 +112,18 @@ export async function getProcurement(filter: ReturnType<typeof procurementFilter
   await ensureCenterSchema();
   const sql = accountSql();
   const staff = isStaff(actor);
-  const [centers, requests] = await sql.transaction([
+  const [centers, requests, totals] = await sql.transaction([
     sql`select name from accessory_branches where not archived and (${staff} or tidigo_coach_center(${actor.id},name)) order by name`,
     sql`with page as (
-      select * from tidigo_procurement_requests where (${staff} or (actor_id=${actor.id} and tidigo_coach_center(${actor.id},branch)))
-        and (${filter.branch}::text is null or branch=${filter.branch})
+      select r.*,n.purpose from tidigo_procurement_requests r join accessory_needs n using(id)
+      where (${staff} or (actor_id=${actor.id} and tidigo_coach_center(${actor.id},r.branch)))
+        and (${filter.branch}::text is null or r.branch=${filter.branch})
+        and (${filter.purpose}::text is null or coalesce(n.purpose,'UNSET')=${filter.purpose})
         and (${filter.status}::text is null or status=${filter.status} or (${filter.status}::text='IN_TRANSIT' and status in ('SENT','PARTIAL')))
         and (${filter.before}::bigint is null or seq<${filter.before}::bigint)
       order by seq desc limit ${pageSize + 1}
     )
-    select p.id,p.branch,(select color from tidigo_center_colors t where t.name=p.branch) color,p.label,p.quantity,p.received,p.unit,p.category,p.needed_on::text,p.seq::text,p.at,
+    select p.id,p.branch,(select color from tidigo_center_colors t where t.name=p.branch) color,p.label,p.quantity,p.received,p.unit,p.category,p.purpose,p.needed_on::text,p.seq::text,p.at,
       p.actor_name,p.note,p.status,p.stage,
       (p.category='ACCESSORY' and not exists (
         select 1 from accessory_commands opening where opening.branch=p.branch and opening.payload->>'kind'='setup'
@@ -123,11 +135,18 @@ export async function getProcurement(filter: ReturnType<typeof procurementFilter
       ) order by e.seq) from accessory_commands e
         where e.id=p.id or (e.payload ? 'requestId' and e.payload->>'requestId'=p.id::text)) as history
       from page p order by p.seq desc`,
+    sql`select coalesce(n.purpose,'UNSET') purpose,count(*)::int total from tidigo_procurement_requests r join accessory_needs n using(id)
+      where (${staff} or (actor_id=${actor.id} and tidigo_coach_center(${actor.id},r.branch)))
+        and (${filter.branch}::text is null or r.branch=${filter.branch})
+        and (${filter.status}::text is null or status=${filter.status} or (${filter.status}::text='IN_TRANSIT' and status in ('SENT','PARTIAL')))
+      group by 1`,
   ], { isolationLevel: "RepeatableRead", readOnly: true });
+  const total = (purpose: PurposeFilter) => Number(totals.find(row => row.purpose === purpose)?.total ?? 0);
   return {
+    counts: { WORKSHOP: total("WORKSHOP"), REGULAR: total("REGULAR"), NON_CLASS: total("NON_CLASS"), UNSET: total("UNSET") },
     centers: centers.map(row => row.name),
     rows: requests.slice(0, pageSize).map(row => ({
-      id: row.id, number: `PG-${row.seq}`, branch: row.branch, centerColor: row.color, item: row.label, category: row.category,
+      id: row.id, number: `PG-${row.seq}`, branch: row.branch, centerColor: row.color, item: row.label, category: row.category, purpose: row.purpose,
       quantity: row.quantity, received: row.received, unit: row.unit, neededOn: row.needed_on,
       status: row.status, needsOpening: row.needs_opening,
       canConfirm: canReceive(row.status) && !row.needs_opening && (staff || row.stage === "SENT"),
