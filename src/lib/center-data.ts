@@ -89,6 +89,12 @@ export const needName = (row: Pick<NeedRow, "kind" | "label">) => row.kind === "
 
 export type AttentionRow = { need: NeedRow; reporter: string | null };
 /** Satu baris per barang yang kurang, menipis (filamen < 500 g, perlengkapan <= 5 unit), atau dilaporkan coach; yang terberat di atas. */
+/** Kelas yang sudah pasti dari angka kebutuhan; null berarti pengaju memilih sendiri. */
+export function needPurpose(need: NeedRow): "WORKSHOP" | "REGULAR" | null {
+  if (need.status === "UNSET" || (need.workshop === null) === (need.regular === null)) return null;
+  return need.workshop === null ? "REGULAR" : "WORKSHOP";
+}
+
 export function attentionRows(needs: NeedRow[], low: LowReport[]): AttentionRow[] {
   const weight = ({ need }: AttentionRow) => need.short > 0 ? 0 : need.stock === 0 ? 1 : 2;
   return needs.map(need => ({ need, reporter: need.kind === "accessory" ? low.find(l => l.key === need.key)?.actor ?? null : null }))

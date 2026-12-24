@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ChevronDown, ClipboardList, Plus, RefreshCw, X } from "lucide-react";
 import { isStaff } from "@/lib/account-types";
 import { initialCatalog } from "@/lib/accessory-data";
-import { actionLabels, canReceive, categoryLabels, procurementLeadDays, statusLabels, type Category, type ProcurementPage, type ProcurementRow } from "@/lib/procurement-data";
+import { actionLabels, canReceive, categoryLabels, procurementLeadDays, purposeLabels, statusLabels, unsetPurpose, type Category, type ProcurementPage, type ProcurementRow, type Purpose, type PurposeFilter } from "@/lib/procurement-data";
 import { useAuth } from "./auth-provider";
 import { ProcurementDateField } from "./procurement-date-field";
 import { formatDate } from "./report-state";
@@ -12,30 +12,42 @@ import CenterTag from "./center-tag";
 import "./accessories.css";
 import "./procurement.css";
 
-export type RequestItem = { category: Category; label: string };
+export type RequestItem = { category: Category; label: string; purpose?: Purpose | null };
 type FormValues = Record<string, string | number>;
 type Save = (values: FormValues) => Promise<void>;
-type NextAction = "approve" | "reject" | "ship" | "receive";
-const buttons: Record<NextAction, string> = { approve: "Setujui", reject: "Tolak pengajuan", ship: "Catat pengiriman", receive: "Catat penerimaan" };
-const confirmations: Record<NextAction, string> = { approve: "Simpan persetujuan", reject: "Simpan penolakan", ship: "Simpan pengiriman", receive: "Simpan penerimaan" };
+type NextAction = "approve" | "reject" | "ship" | "receive" | "classify";
+const buttons: Record<NextAction, string> = { approve: "Setujui", reject: "Tolak pengajuan", ship: "Catat pengiriman", receive: "Catat penerimaan", classify: "Tentukan kelas" };
+const confirmations: Record<NextAction, string> = { approve: "Simpan persetujuan", reject: "Simpan penolakan", ship: "Simpan pengiriman", receive: "Simpan penerimaan", classify: "Simpan kelas" };
 const number = new Intl.NumberFormat("id-ID");
+
+const purposes = Object.entries(purposeLabels) as [Purpose, string][];
+const purposeFilters: [PurposeFilter | "", string][] = [["", "Semua"], ...purposes, ["UNSET", unsetPurpose]];
+
+function PurposeField({ initial, focus }: { initial?: Purpose | null; focus?: boolean }) {
+  return <fieldset className="proc-purpose"><legend>Untuk kelas apa?</legend>
+    <div>{purposes.map(([key, label], i) => <label key={key}><input type="radio" name="purpose" value={key} required defaultChecked={initial === key} autoFocus={focus && i === 0} /><span>{label}</span></label>)}</div>
+    {!focus && <small>Kalau untuk Workshop dan Reguler, buat dua pengajuan. Stoknya tetap satu rak.</small>}</fieldset>;
+}
+
+const PurposeTag = ({ value }: { value: Purpose | null }) => <span className={value ? "proc-class" : "proc-class unset"}>{value ? purposeLabels[value] : unsetPurpose}</span>;
 
 function RequestForm({ centers, center, fixed, manager, item, busy, onClose, save }: { fixed?: boolean; manager: boolean; item?: RequestItem; centers: string[]; center: string; busy: boolean; onClose: () => void; save: Save }) {
   const [category, setCategory] = useState<Category>(item?.category ?? "ACCESSORY");
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    void save({ action: "submit", branch: String(form.get("branch")), category, label: String(form.get("label")),
+    void save({ action: "submit", branch: String(form.get("branch")), purpose: String(form.get("purpose") || ""), category, label: String(form.get("label")),
       quantity: Number(form.get("quantity")), unit: String(form.get("unit") || "unit"), neededOn: String(form.get("neededOn") || ""), note: String(form.get("note")) });
   }
   return <section className="acc-panel"><div className="acc-section-head"><h2>Ajukan barang</h2>
     <button className="acc-icon" type="button" disabled={busy} onClick={onClose} aria-label="Tutup formulir"><X size={17} /></button></div>
     <form onSubmit={submit}><fieldset disabled={busy} className="acc-form proc-form">
+      <PurposeField initial={item?.purpose} />
       <div className="acc-columns">
         <label>Center tujuan{manager || fixed ? <input autoFocus name="branch" readOnly={fixed} required maxLength={60} list="proc-centers" defaultValue={center} placeholder="Pilih atau ketik nama center" />
           : <select autoFocus name="branch" required defaultValue={center || (centers.length === 1 ? centers[0] : "")}><option value="">Pilih center</option>{centers.map(name => <option key={name}>{name}</option>)}</select>}</label>
         <datalist id="proc-centers">{centers.map(name => <option key={name} value={name} />)}</datalist>
-        <label>Kategori barang<select value={category} onChange={e => setCategory(e.target.value as Category)}>
+        <label>Jenis barang<select value={category} onChange={e => setCategory(e.target.value as Category)}>
           {Object.entries(categoryLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
       </div>
       <label>Nama barang dan varian<input name="label" required maxLength={90} defaultValue={item?.label} list={category === "ACCESSORY" ? "proc-accessories" : undefined}
@@ -61,15 +73,18 @@ function RequestDetail({ row, manager, busy, save }: { row: ProcurementRow; mana
   if (manager && row.status === "SUBMITTED") available.push("approve", "reject");
   if (manager && row.status === "APPROVED") available.push("ship");
   if (row.canConfirm) available.push("receive");
+  if (manager) available.push("classify");
+  const title = (key: NextAction) => key === "classify" && row.purpose ? "Ubah kelas" : buttons[key];
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!action) return;
     const form = new FormData(event.currentTarget);
-    void save({ action, requestId: row.id, note: String(form.get("note") || ""), ...(action === "receive" ? { quantity: Number(form.get("quantity")) } : {}),
+    void save({ action, requestId: row.id, note: String(form.get("note") || ""), ...(action === "classify" ? { purpose: String(form.get("purpose") || "") } : {}), ...(action === "receive" ? { quantity: Number(form.get("quantity")) } : {}),
       ...(action === "receive" && row.category === "FILAMENT" ? { brand: String(form.get("brand")), color: String(form.get("color")), grams: Number(form.get("grams")) } : {}) });
   }
   return <div className="proc-detail">
     <div className="proc-facts"><div><span>Alasan kebutuhan</span><p>{row.note}</p></div>
+      <div><span>Untuk kelas</span><p>{row.purpose ? purposeLabels[row.purpose] : unsetPurpose}</p></div>
       <div><span>Dibutuhkan tanggal</span><p>{row.neededOn ? formatDate(row.neededOn + "T00:00:00+07:00", false) : "Belum ditentukan"}</p></div>
       <div><span>Sudah diterima</span><p>{number.format(row.received)} dari {number.format(row.quantity)} {row.unit}</p></div></div>
     <section className="proc-timeline"><h3>Riwayat pengajuan</h3><ol>{row.history.map((event, i) =>
@@ -79,18 +94,19 @@ function RequestDetail({ row, manager, busy, save }: { row: ProcurementRow; mana
       {manager ? <span>Sebelum penerimaan pertama, buka <a className="acc-text" href="#stok-center">Stok Center</a>, pilih {row.branch}, lalu isi stok awal di Kebutuhan Kelas, bagian Kelola barang.</span> :
         <span>Minta Admin Stok atau Owner mengisi stok awal perlengkapan {row.branch} sebelum mengonfirmasi penerimaan.</span>}</div>}
     {action ? <form onSubmit={submit}><fieldset disabled={busy} className="acc-form proc-action">
-      <h3>{buttons[action]} · {row.number}</h3>
+      <h3>{title(action)} · {row.number}</h3>
+      {action === "classify" && <PurposeField initial={row.purpose} focus />}
       {action === "receive" && <label>Jumlah yang tiba ({row.unit})<input autoFocus required name="quantity" type="number" min="1" max={remaining} step="1" defaultValue={remaining} />
-        <small>Sisa pengajuan {number.format(remaining)} {row.unit}.{row.category === "ACCESSORY" ? " Jumlah yang dicatat akan menambah stok aksesori center." : row.category === "PRODUCT" ? " Penerimaan ini akan menambah Stok Produk TIDIGO di center." : row.category === "FILAMENT" ? " Isi jumlah gulungan. Tiap gulungan langsung masuk Stok Filamen center." : ""}</small></label>}
+        <small>Sisa pengajuan {number.format(remaining)} {row.unit}.{row.category === "ACCESSORY" ? " Jumlah yang dicatat akan menambah stok perlengkapan center." : row.category === "PRODUCT" ? " Penerimaan ini akan menambah Stok Produk TIDIGO di center." : row.category === "FILAMENT" ? " Isi jumlah gulungan. Tiap gulungan langsung masuk Stok Filamen center." : ""}</small></label>}
       {action === "receive" && row.category === "FILAMENT" && <><div className="acc-columns"><label>Merek<input name="brand" required maxLength={100} placeholder="Contoh: Elegoo" /></label>
         <label>Warna<input name="color" required maxLength={60} placeholder="Contoh: Hitam" /></label></div>
         <label>Berat bersih per gulungan (gram)<input name="grams" type="number" required min="0.01" max="100000" step="0.01" defaultValue={1000} /></label></>}
-      <label>{action === "reject" ? "Alasan penolakan" : action === "ship" ? "Referensi atau catatan pengiriman (opsional)" : "Catatan (opsional)"}
-        <textarea autoFocus={action !== "receive"} name="note" required={action === "reject"} minLength={action === "reject" ? 3 : undefined} maxLength={500} rows={2} /></label>
+      {action !== "classify" && <label>{action === "reject" ? "Alasan penolakan" : action === "ship" ? "Referensi atau catatan pengiriman (opsional)" : "Catatan (opsional)"}
+        <textarea autoFocus={action !== "receive"} name="note" required={action === "reject"} minLength={action === "reject" ? 3 : undefined} maxLength={500} rows={2} /></label>}
       <div className="proc-buttons"><button type="submit" className="button primary">{busy ? "Menyimpan…" : confirmations[action]}</button>
         <button type="button" className="button secondary" onClick={() => setAction(null)}>Batal</button></div>
     </fieldset></form> : available.length > 0 && <div className="proc-buttons">{available.map(key =>
-      <button className={key === "reject" ? "button secondary" : "button primary"} key={key} disabled={busy} onClick={() => setAction(key)}>{buttons[key]}</button>)}</div>}
+      <button className={key === "reject" || key === "classify" ? "button secondary" : "button primary"} key={key} disabled={busy} onClick={() => setAction(key)}>{title(key)}</button>)}</div>}
   </div>;
 }
 
@@ -98,12 +114,13 @@ export default function ProcurementView({ fixedCenter, initialAction, initialIte
   const { user } = useAuth();
   const manager = Boolean(user && isStaff(user));
   const [center, setCenter] = useState(fixedCenter ?? ""), [status, setStatus] = useState(initialAction === "receive" ? "IN_TRANSIT" : "");
+  const [purpose, setPurpose] = useState<PurposeFilter | "">("");
   const [cursors, setCursors] = useState<string[]>([]), [revision, setRevision] = useState(0);
   const [centers, setCenters] = useState<string[]>([]), [entry, setEntry] = useState<{ key: string; page?: ProcurementPage; error?: string } | null>(null);
   const [form, setForm] = useState(initialAction === "submit"), [expanded, setExpanded] = useState(""), [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState(""), [error, setError] = useState("");
   const inFlight = useRef(false), pending = useRef<{ fingerprint: string; id: string } | null>(null);
-  const query = new URLSearchParams({ branch: center, status, before: cursors.at(-1) ?? "" }).toString();
+  const query = new URLSearchParams({ branch: center, status, purpose, before: cursors.at(-1) ?? "" }).toString();
   const key = `${query}#${revision}`;
   const current = entry?.key === key ? entry : null;
   useEffect(() => {
@@ -136,9 +153,9 @@ export default function ProcurementView({ fixedCenter, initialAction, initialIte
       pending.current = null;
       if (values.action === "submit") {
         setCenter(String(values.branch).trim().replace(/\s+/g, " ").toUpperCase());
-        setStatus(""); setCursors([]); setExpanded(id); setForm(false); setNotice("Pengajuan tersimpan dan menunggu persetujuan.");
+        setStatus(""); setPurpose(""); setCursors([]); setExpanded(id); setForm(false); setNotice("Pengajuan tersimpan dan menunggu persetujuan.");
       } else {
-        setNotice(values.action === "receive" ? "Penerimaan tersimpan." : "Status pengajuan diperbarui.");
+        setNotice(values.action === "classify" ? "Kelas pengajuan tersimpan." : values.action === "receive" ? "Penerimaan tersimpan." : "Status pengajuan diperbarui.");
         setCursors([]);
       }
       setRevision(v => v + 1);
@@ -147,7 +164,7 @@ export default function ProcurementView({ fixedCenter, initialAction, initialIte
     finally { inFlight.current = false; setBusy(false); }
   }
 
-  const page = current?.page;
+  const page = current?.page, counts = page?.counts ?? (entry?.page?.counts || null);
   return <div className="acc-workspace proc-workspace">
     <div className="module-heading"><div><h1>Pengadaan Barang</h1><p>Ajukan kebutuhan center paling lambat H-{procurementLeadDays}, yaitu {procurementLeadDays} hari kalender sebelum barang dibutuhkan.</p></div>
       {!form && <button className="button primary" disabled={busy} onClick={() => { setForm(true); setExpanded(""); setError(""); setNotice(""); }}><Plus size={17} />Ajukan barang</button>}</div>
@@ -161,14 +178,16 @@ export default function ProcurementView({ fixedCenter, initialAction, initialIte
         <option value="">Semua center</option>{Array.from(new Set([...centers, ...(center ? [center] : [])])).sort().map(name => <option key={name}>{name}</option>)}</select></label>
         <label className="acc-inline-field">Status<select value={status} disabled={busy} onChange={e => { setStatus(e.target.value); resetSelection(); }}>
           <option value="">Semua status</option><option value="IN_TRANSIT">Kiriman berjalan</option>{Object.entries(statusLabels).map(([code, label]) => <option value={code} key={code}>{label}</option>)}</select></label></div>
+      <div className="proc-chips" role="group" aria-label="Saring menurut kelas">{purposeFilters.filter(([key]) => key !== "UNSET" || purpose === key || !!counts?.UNSET).map(([key, label]) =>
+        <button key={key} type="button" disabled={busy} aria-pressed={purpose === key} onClick={() => { setPurpose(key); resetSelection(); }}>{label}{counts && <b>{number.format(key ? counts[key] : Object.values(counts).reduce((sum, n) => sum + n, 0))}</b>}</button>)}</div>
       {current?.error ? <p className="acc-message acc-error" role="alert">{current.error} <button className="acc-text" onClick={() => setRevision(v => v + 1)}>Coba lagi</button></p> :
         !page ? <p className="acc-empty" role="status">Memuat pengajuan…</p> : page.rows.length === 0 ? <div className="proc-empty"><ClipboardList size={26} />
-          <strong>{center || status ? "Belum ada pengajuan yang sesuai filter." : "Belum ada pengajuan barang."}</strong>
-          {(center || status) && <button className="acc-text" onClick={() => { setCenter(fixedCenter ?? ""); setStatus(""); resetSelection(); }}>Tampilkan semua pengajuan</button>}</div> :
+          <strong>{center || status || purpose ? "Belum ada pengajuan yang sesuai filter." : "Belum ada pengajuan barang."}</strong>
+          {(center || status || purpose) && <button className="acc-text" onClick={() => { setCenter(fixedCenter ?? ""); setStatus(""); setPurpose(""); resetSelection(); }}>Tampilkan semua pengajuan</button>}</div> :
         <div className="proc-list">{page.rows.map(row => <article className="proc-request" key={row.id}>
           <button className="proc-summary" type="button" disabled={busy} aria-expanded={expanded === row.id} aria-controls={`proc-${row.id}`}
             onClick={() => { setExpanded(expanded === row.id ? "" : row.id); setError(""); }}>
-            <span className="proc-item"><small>{row.number} <CenterTag color={row.centerColor}>{row.branch}</CenterTag></small><strong>{row.item}</strong><small>{row.actor} · {formatDate(row.at, false)}</small></span>
+            <span className="proc-item"><small>{row.number} <CenterTag color={row.centerColor}>{row.branch}</CenterTag></small><strong>{row.item}</strong><small><PurposeTag value={row.purpose} />{row.actor} · {formatDate(row.at, false)}</small></span>
             <span className="proc-quantity"><strong>{number.format(row.quantity)} {row.unit}</strong><small>{categoryLabels[row.category]}</small></span>
             <span className={`proc-status s-${row.status.toLowerCase()}`}>{statusLabels[row.status]}</span><ChevronDown size={18} aria-hidden="true" /></button>
           <div id={`proc-${row.id}`} hidden={expanded !== row.id}>{expanded === row.id &&

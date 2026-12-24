@@ -188,7 +188,7 @@ test("coaches are grouped by home center and only open the centers they were giv
   const damage=branch=>({id:id(),branch,kind:"move",reason:"DAMAGE",label:"NFC",quantity:1,note:"Rusak"});
   assert.equal((await api("accessories","POST","",damage(extra))).status,201);
   assert.equal((await api("accessories","POST","",damage(closed))).status,403);
-  const order=branch=>({id:id(),action:"submit",branch,category:"ACCESSORY",label:"NFC",quantity:2,note:"Kelas",neededOn:load("procurement-data").earliestProcurementDate()});
+  const order=branch=>({id:id(),action:"submit",branch,purpose:"WORKSHOP",category:"ACCESSORY",label:"NFC",quantity:2,note:"Kelas",neededOn:load("procurement-data").earliestProcurementDate()});
   assert.equal((await api("procurement","POST","",order(extra))).status,201);
   assert.equal((await api("procurement","POST","",order(closed))).status,403);
   assert.equal((await api("procurement","POST","",order("CENTER KARANGAN"))).status,403);
@@ -336,7 +336,7 @@ test("received filament becomes center spools and stays out of TIGOLAB stock", a
   const {parseProcurement}=load("procurement-input"), {saveProcurement}=load("procurement-db"), {centerDetail,saveCenter}=load("center-db"), {centerCommand}=load("center-input");
   const proc=(action,data,key=id())=>saveProcurement(parseProcurement({id:key,action,...data},admin),admin);
   const requestId=id(), before=(await db.query("select count(*)::int n from inventory_items")).rows[0].n;
-  await proc("submit",{branch,label:"PLA Merah",category:"FILAMENT",unit:"spool",quantity:3,note:"Kelas uji",neededOn:load("procurement-data").earliestProcurementDate()},requestId);
+  await proc("submit",{branch,label:"PLA Merah",purpose:"REGULAR",category:"FILAMENT",unit:"spool",quantity:3,note:"Kelas uji",neededOn:load("procurement-data").earliestProcurementDate()},requestId);
   await proc("approve",{requestId}); await proc("ship",{requestId});
   await assert.rejects(proc("receive",{requestId,quantity:1}),/merek, warna/);
   assert.throws(()=>parseProcurement({id:id(),action:"receive",requestId,quantity:1,brand:"Elegoo",color:"Merah",grams:0},admin),/berat per gulungan/);
@@ -387,7 +387,7 @@ test("center management moves open shipments on archive without posting a receip
   await write(target,"rename",{label:"Center Utama"});
   const requestId=uuid();
   const order=(action,fields={})=>saveProcurement(parseProcurement({id:uuid(),requestId,action,note:"Kirim ke center",...fields},actor),actor);
-  await order("submit",{id:requestId,branch:source,label:"Produk A",category:"PRODUCT",quantity:3,neededOn:load("procurement-data").earliestProcurementDate()});
+  await order("submit",{id:requestId,branch:source,label:"Produk A",purpose:"REGULAR",category:"PRODUCT",quantity:3,neededOn:load("procurement-data").earliestProcurementDate()});
   await order("approve"); await order("ship");
   await assert.rejects(write(source,"archive"),/CENTER_PENDING/);
   const id=uuid(); await write(source,"archive",{destination:target,id});
@@ -424,7 +424,7 @@ test("center products keep separate balances, reviewed counts and idempotent pro
   await post("review",{countId:counted,approve:true});
   const requestId=uuid(), {saveProcurement}=load("procurement-db"), {parseProcurement}=load("procurement-input");
   const proc=(action,fields={})=>saveProcurement(parseProcurement({id:uuid(),requestId,action,note:"Kirim ke center",...fields},admin),admin);
-  await proc("submit",{id:requestId,branch,label,category:"PRODUCT",quantity:4,neededOn:load("procurement-data").earliestProcurementDate()});
+  await proc("submit",{id:requestId,branch,label,purpose:"REGULAR",category:"PRODUCT",quantity:4,neededOn:load("procurement-data").earliestProcurementDate()});
   await proc("approve"); await proc("ship");
   const receipt=uuid(); await proc("receive",{id:receipt,quantity:1}); await proc("receive",{id:receipt,quantity:1}); await proc("receive",{quantity:3});
   const state=await centerDetail(branch,coach);
@@ -557,7 +557,7 @@ test("both request routes require H-14, roll back rejected submissions and accep
   const { rows: [dates] } = await db.query("select (d + 13)::text as early, (d + 14)::text as allowed from (select (now() at time zone 'Asia/Jakarta')::date as d) calendar");
   for (const api of ["procurement", "accessories"]) {
     const body = { id: nodeCrypto.randomUUID(), label: "Pengait uji", quantity: 2, note: "Persiapan kelas",
-      ...(api === "procurement" ? { action: "submit", category: "ACCESSORY" } : { kind: "need" }) };
+      ...(api === "procurement" ? { action: "submit", purpose: "WORKSHOP", category: "ACCESSORY" } : { kind: "need" }) };
     for (const neededOn of [undefined, "", dates.early, "2020-01-01", "2026-02-30"]) {
       const response = await send(api, { ...body, neededOn });
       assert.equal(response.status, 400);
@@ -586,7 +586,7 @@ test("procurement follows center approval, dispatch and partial receipt with one
   for (const member of [coach, other]) await access(root.user, member.id, branch);
   await login(coach.email);
   const id = nodeCrypto.randomUUID();
-  const order = { id, action: "submit", branch: "center  uji pengadaan", category: "ACCESSORY", label: "Pengait biru", quantity: 5, note: "Proyek uji A", neededOn: load("procurement-data").earliestProcurementDate() };
+  const order = { id, action: "submit", branch: "center  uji pengadaan", purpose: "WORKSHOP", category: "ACCESSORY", label: "Pengait biru", quantity: 5, note: "Proyek uji A", neededOn: load("procurement-data").earliestProcurementDate() };
   assert.equal((await send(order)).status, 201);
   assert.equal((await send(order)).status, 201);
   assert.equal((await send({ ...order, quantity: 6 })).status, 409);
@@ -636,7 +636,7 @@ test("procurement filters multiple centers, preserves direct needs and keeps gen
   const send = (body) => route.POST(request(path, "POST", { id: nodeCrypto.randomUUID(), ...body }));
   const list = async (branch, status) => (await route.GET(request(path + "?branch=" + encodeURIComponent(branch) + (status ? "&status=" + status : "")))).json();
   const writeStock = (body) => acc.POST(request("/api/v1/accessories", "POST", { id: nodeCrypto.randomUUID(), branch: central, ...body }));
-  const general = { id: nodeCrypto.randomUUID(), action: "submit", branch: central, label: "Papan uji", category: "GENERAL", unit: "pak", quantity: 2, note: "Persiapan kelas", neededOn: load("procurement-data").earliestProcurementDate() };
+  const general = { id: nodeCrypto.randomUUID(), action: "submit", branch: central, purpose: "NON_CLASS", label: "Papan uji", category: "GENERAL", unit: "pak", quantity: 2, note: "Persiapan kelas", neededOn: load("procurement-data").earliestProcurementDate() };
   assert.equal((await send(general)).status, 201);
   const filament = { ...general, id: nodeCrypto.randomUUID(), branch: second, category: "FILAMENT", unit: "spool" };
   assert.equal((await send(filament)).status, 201);
@@ -678,7 +678,7 @@ test("procurement cursor keeps the next page within the same center without dupl
   const ids = [];
   for (let i = 1; i <= 31; i++) {
     const id = nodeCrypto.randomUUID();
-    assert.equal((await route.POST(request(path, "POST", { id, branch, action: "submit", label: "Barang " + i,
+    assert.equal((await route.POST(request(path, "POST", { id, branch, action: "submit", label: "Barang " + i, purpose: "REGULAR",
       category: "GENERAL", unit: "buah", quantity: 1, note: "Contoh paginasi", neededOn: load("procurement-data").earliestProcurementDate() }))).status, 201);
     ids.push(id);
   }
@@ -1142,4 +1142,40 @@ test("Panduan follows the role and opens the page that is on screen", () => {
   assert.equal(guideLink("reports"),"#panduan");
   assert.equal(guideFromHash("#panduan/tidak-ada"),null);
   assert.ok(isGuideHash("#panduan")&&isGuideHash("#panduan/stok-center")&&!isGuideHash("#panduanku"));
+});
+
+test("pengadaan asks which class needs the item, filters by it, and leaves the shared stock alone", async () => {
+  const admin=(await owner()).user, coach=await addUser(admin), branch="CENTER KELAS", id=nodeCrypto.randomUUID;
+  const {parseProcurement,procurementFilter}=load("procurement-input"), {saveProcurement,getProcurement}=load("procurement-db"), {centerDetail,saveCenter}=load("center-db"), {centerCommand}=load("center-input");
+  await saveCenter(centerCommand({id:id(),branch,action:"create"},admin),admin); await access(admin,coach.id,branch);
+  const order=(fields)=>({id:id(),action:"submit",branch,category:"PRODUCT",label:"Kit uji",quantity:2,note:"Kelas uji",neededOn:load("procurement-data").earliestProcurementDate(),...fields});
+  const send=(raw,actor=admin)=>saveProcurement(parseProcurement({id:id(),...raw},actor),actor);
+  const list=(actor,query="")=>getProcurement(procurementFilter(new URLSearchParams("branch="+encodeURIComponent(branch)+query)),actor);
+  for(const purpose of [undefined,"","SALE"]) assert.throws(()=>parseProcurement(order({purpose}),coach),/Workshop, Reguler, atau Nonkelas/);
+  const workshop=order({purpose:"WORKSHOP"}), regular=order({purpose:"REGULAR"});
+  await send(workshop,coach); await send(regular,coach); await send(order({purpose:"NON_CLASS",category:"GENERAL",unit:"buah"}));
+  // Pengajuan lama belum punya kelas.
+  const old=order({purpose:"WORKSHOP"}); await send(old);
+  await db.query("update accessory_needs set purpose=null where id=$1",[old.id]);
+  assert.deepEqual({...(await list(admin)).counts},{WORKSHOP:1,REGULAR:1,NON_CLASS:1,UNSET:1});
+  assert.deepEqual({...(await list(coach,"&purpose=REGULAR")).counts},{WORKSHOP:1,REGULAR:1,NON_CLASS:0,UNSET:0});
+  assert.deepEqual(Array.from((await list(coach,"&purpose=REGULAR")).rows,r=>r.id),[regular.id]);
+  assert.deepEqual(Array.from((await list(admin,"&purpose=UNSET")).rows,r=>[r.id,r.purpose]),[[old.id,null]]);
+  assert.throws(()=>procurementFilter(new URLSearchParams("purpose=apa")),/kelas tidak valid/);
+  // Hanya Admin/Owner yang menentukan kelas, dan perubahannya tercatat.
+  assert.throws(()=>parseProcurement({id:id(),action:"classify",requestId:workshop.id,purpose:"REGULAR"},coach),/Admin Stok atau Owner/);
+  const classify={id:id(),action:"classify",requestId:old.id,purpose:"REGULAR"};
+  await send(classify); await send(classify);
+  await assert.rejects(send({action:"classify",requestId:id(),purpose:"REGULAR"}),/tidak ditemukan/);
+  const row=(await list(admin,"&purpose=REGULAR")).rows.find(r=>r.id===old.id);
+  assert.equal(row.status,"SUBMITTED");
+  assert.deepEqual(Array.from(row.history,h=>[h.action,h.note]),[["submit","Kelas uji"],["classify","Reguler"]]);
+  // Dua kelas, satu stok.
+  for(const request of [workshop,regular]) for(const action of ["approve","ship","receive"]) await send({action,requestId:request.id,quantity:2});
+  assert.deepEqual(Array.from((await centerDetail(branch,admin)).stock,s=>[s.label,s.quantity]),[["Kit uji",4]]);
+});
+
+test("Ajukan only prefills the class when the needs list already settles it",()=>{
+  const {needPurpose}=load("center-data"), row=(workshop,regular,status="SHORT")=>needPurpose({workshop,regular,status});
+  assert.equal(row(5,null),"WORKSHOP"); assert.equal(row(null,5),"REGULAR"); assert.equal(row(5,5),null); assert.equal(row(0,null,"UNSET"),null);
 });
