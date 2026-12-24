@@ -215,7 +215,7 @@ function Workspace() {
         </main>
       </div>
 
-      {!["printing-school", "printing-center", "center", "guide"].includes(view) && canOpen(user, "usage-start") && <button className="mobile-scan" onClick={() => selectView("usage-start")} aria-label="Mulai scan barcode"><Plus size={19} /><ScanBarcode size={21} /></button>}
+      {!["printing-school", "printing-center", "center", "procurement", "guide"].includes(view) && canOpen(user, "usage-start") && <button className="mobile-scan" onClick={() => selectView("usage-start")} aria-label="Mulai scan barcode"><Plus size={19} /><ScanBarcode size={21} /></button>}
     </div>
   );
 }

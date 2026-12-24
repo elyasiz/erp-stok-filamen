@@ -1,12 +1,14 @@
 import "server-only";
 import { accessoryCommandIsReplay } from "./accessory-db";
 import { requireCenter } from "./center-access";
+import { centerDetail } from "./center-db";
+import { requestStock } from "./center-data";
 import { ensureCenterSchema } from "./center-schema";
 import { ensureProductSchema } from "./center-products";
 import { AccessoryError } from "./accessory-input";
 import { isStaff, type Actor } from "./account-types";
 import { accountSql } from "./audit-db";
-import { canReceive, procurementDateMessage, procurementLeadDays, type ProcurementPage, type PurposeFilter } from "./procurement-data";
+import { canReceive, procurementDateMessage, procurementLeadDays, statusGroups, type ProcurementPage, type PurposeFilter, type Queue, type ShoppingRow } from "./procurement-data";
 import type { ProcurementCommand, procurementFilter } from "./procurement-input";
 
 let schema: Promise<void> | null = null;
@@ -52,15 +54,13 @@ async function ensureProcurementSchema() {
   return schema;
 }
 
-export async function saveProcurement(command: ProcurementCommand, actor: Actor) {
-  await ensureProcurementSchema();
+const payloadOf = (command: ProcurementCommand) => JSON.stringify({ kind: "procurement", ...command });
+
+function commandQueries(command: ProcurementCommand, actor: Actor) {
   const sql = accountSql();
-  await ensureCenterSchema();
-  if (command.action === "submit") await requireCenter(actor, command.branch);
   const { id, action } = command;
-  const payload = JSON.stringify({ kind: "procurement", ...command });
-  const staff = isStaff(actor);
-  const queries = [];
+  const payload = payloadOf(command);
+  const staff = isStaff(actor), queries = [];
   if (command.action === "submit") {
     const { branch, label, quantity, unit, neededOn, category, purpose } = command;
     queries.push(
@@ -68,9 +68,12 @@ export async function saveProcurement(command: ProcurementCommand, actor: Actor)
       sql`insert into accessory_commands(id,branch,actor_id,actor_name,payload)
         values(${id},${branch},${actor.id},${actor.name},${payload}::jsonb)`,
       sql`insert into accessory_needs(id,branch,label,quantity,unit,needed_on,category,purpose,stage)
-        select id,branch,${label},${quantity},${unit},tidigo_procurement_due(${neededOn}::date,at,${procurementLeadDays}),${category},${purpose},'SUBMITTED'
+        select id,branch,${label},${quantity},${unit},tidigo_procurement_due(${neededOn}::date,at,${procurementLeadDays}),${category},${purpose},${actor.role === "OWNER" ? "APPROVED" : "SUBMITTED"}
         from accessory_commands where id=${id}`,
     );
+    // Pengajuan Owner tidak menunggu persetujuan; persetujuannya tetap tercatat di riwayat.
+    if (actor.role === "OWNER") queries.push(sql`insert into accessory_commands(id,branch,actor_id,actor_name,payload)
+      values(gen_random_uuid(),${branch},${actor.id},${actor.name},${JSON.stringify({ kind: "procurement", action: "approve", requestId: id, note: "Diajukan langsung oleh Owner" })}::jsonb)`);
   } else if (command.action === "classify") {
     queries.push(
       sql`select tidigo_center_assert(${staff},'PROCUREMENT_STAFF')`,
@@ -89,10 +92,23 @@ export async function saveProcurement(command: ProcurementCommand, actor: Actor)
     if (command.action === "receive") queries.push(sql`select tidigo_receive_spools(${id},${command.requestId}::uuid,${command.quantity}::int,
       ${command.spool?.brand ?? null}::text,${command.spool?.color ?? null}::text,${command.spool?.grams ?? null}::numeric)`);
   }
-  try { await sql.transaction(queries); }
+  return queries;
+}
+
+export const saveProcurement = (command: ProcurementCommand, actor: Actor) => saveProcurements([command], actor);
+
+/** Semua perintah tersimpan dalam satu transaksi. */
+export async function saveProcurements(commands: ProcurementCommand[], actor: Actor) {
+  await ensureProcurementSchema();
+  await ensureCenterSchema();
+  for (const command of commands) if (command.action === "submit") await requireCenter(actor, command.branch);
+  try { await accountSql().transaction(commands.flatMap(command => commandQueries(command, actor))); }
   catch (error) {
     const failure = error as { code?: string; message?: string };
-    if (failure.code === "23505" && await accessoryCommandIsReplay(id, actor, payload)) return;
+    if (failure.code === "23505") {
+      const replays = await Promise.all(commands.map(command => accessoryCommandIsReplay(command.id, actor, payloadOf(command))));
+      if (replays.every(Boolean)) return;
+    }
     const detail = failure.message ?? "";
     if (detail.includes("PROCUREMENT_LEAD_TIME")) throw new AccessoryError(400, procurementDateMessage);
     if (detail.includes("PROCUREMENT_NOT_FOUND")) throw new AccessoryError(404, "Pengajuan tidak ditemukan.");
@@ -112,14 +128,15 @@ export async function getProcurement(filter: ReturnType<typeof procurementFilter
   await ensureCenterSchema();
   const sql = accountSql();
   const staff = isStaff(actor);
-  const [centers, requests, totals] = await sql.transaction([
+  const statuses = filter.status === null ? null : Object.hasOwn(statusGroups, filter.status) ? [...statusGroups[filter.status as keyof typeof statusGroups]] : [filter.status];
+  const [centers, requests, totals, queued, shopping] = await sql.transaction([
     sql`select name from accessory_branches where not archived and (${staff} or tidigo_coach_center(${actor.id},name)) order by name`,
     sql`with page as (
       select r.*,n.purpose from tidigo_procurement_requests r join accessory_needs n using(id)
       where (${staff} or (actor_id=${actor.id} and tidigo_coach_center(${actor.id},r.branch)))
         and (${filter.branch}::text is null or r.branch=${filter.branch})
         and (${filter.purpose}::text is null or coalesce(n.purpose,'UNSET')=${filter.purpose})
-        and (${filter.status}::text is null or status=${filter.status} or (${filter.status}::text='IN_TRANSIT' and status in ('SENT','PARTIAL')))
+        and (${statuses}::text[] is null or status=any(${statuses}::text[]))
         and (${filter.before}::bigint is null or seq<${filter.before}::bigint)
       order by seq desc limit ${pageSize + 1}
     )
@@ -138,11 +155,32 @@ export async function getProcurement(filter: ReturnType<typeof procurementFilter
     sql`select coalesce(n.purpose,'UNSET') purpose,count(*)::int total from tidigo_procurement_requests r join accessory_needs n using(id)
       where (${staff} or (actor_id=${actor.id} and tidigo_coach_center(${actor.id},r.branch)))
         and (${filter.branch}::text is null or r.branch=${filter.branch})
-        and (${filter.status}::text is null or status=${filter.status} or (${filter.status}::text='IN_TRANSIT' and status in ('SENT','PARTIAL')))
+        and (${statuses}::text[] is null or status=any(${statuses}::text[]))
       group by 1`,
+    sql`select status,count(*)::int total from tidigo_procurement_requests r join accessory_needs n using(id)
+      where ${staff} and (${filter.branch}::text is null or r.branch=${filter.branch})
+        and (${filter.purpose}::text is null or coalesce(n.purpose,'UNSET')=${filter.purpose}) group by 1`,
+    sql`select min(label) item,unit,sum(quantity)::int quantity,jsonb_agg(jsonb_build_object('branch',branch,'quantity',quantity) order by branch) centers from (
+        select lower(regexp_replace(trim(r.label),'\\s+',' ','g')) item_key,min(r.label) label,r.unit,r.category,r.branch,sum(r.quantity)::int quantity
+        from tidigo_procurement_requests r join accessory_needs n using(id)
+        where ${staff && filter.status === "APPROVED"} and status='APPROVED' and (${filter.branch}::text is null or r.branch=${filter.branch})
+          and (${filter.purpose}::text is null or coalesce(n.purpose,'UNSET')=${filter.purpose})
+        group by 1,r.unit,r.category,r.branch
+      ) part group by item_key,unit,category order by 1`,
   ], { isolationLevel: "RepeatableRead", readOnly: true });
   const total = (purpose: PurposeFilter) => Number(totals.find(row => row.purpose === purpose)?.total ?? 0);
+  const inQueue = (names: readonly string[]) => queued.reduce((sum, row) => names.includes(row.status) ? sum + Number(row.total) : sum, 0);
+  const queues: Record<Queue, number> = { SUBMITTED: inQueue(["SUBMITTED"]), APPROVED: inQueue(["APPROVED"]), WAITING: inQueue(statusGroups.WAITING), HISTORY: inQueue(statusGroups.HISTORY) };
+  const open = (row: { status: string }) => staff && (row.status === "SUBMITTED" || row.status === "APPROVED");
+  const branches = [...new Set(requests.slice(0, pageSize).filter(row => open(row as { status: string })).map(row => String(row.branch)))];
+  // Stok hanya pelengkap: center yang sudah diarsipkan tidak boleh menggagalkan daftar pengajuan.
+  const details = new Map(await Promise.all(branches.map(async name => [name, await centerDetail(name, actor).catch(() => null)] as const)));
+  const stock = (row: Record<string, unknown>) => {
+    const detail = open(row as { status: string }) ? details.get(String(row.branch)) : null;
+    return detail ? requestStock(String(row.category), String(row.label), detail) : null;
+  };
   return {
+    queues: staff ? queues : null, shopping: shopping as ShoppingRow[],
     counts: { WORKSHOP: total("WORKSHOP"), REGULAR: total("REGULAR"), NON_CLASS: total("NON_CLASS"), UNSET: total("UNSET") },
     centers: centers.map(row => row.name),
     rows: requests.slice(0, pageSize).map(row => ({
@@ -150,7 +188,7 @@ export async function getProcurement(filter: ReturnType<typeof procurementFilter
       quantity: row.quantity, received: row.received, unit: row.unit, neededOn: row.needed_on,
       status: row.status, needsOpening: row.needs_opening,
       canConfirm: canReceive(row.status) && !row.needs_opening && (staff || row.stage === "SENT"),
-      at: new Date(row.at).toISOString(), actor: row.actor_name, note: row.note, history: row.history,
+      at: new Date(row.at).toISOString(), actor: row.actor_name, note: row.note, history: row.history, stock: stock(row),
     })),
     next: requests.length > pageSize ? String(requests[pageSize - 1].seq) : null,
   };

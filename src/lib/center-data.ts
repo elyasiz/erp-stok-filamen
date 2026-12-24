@@ -95,6 +95,33 @@ export function needPurpose(need: NeedRow): "WORKSHOP" | "REGULAR" | null {
   return need.workshop === null ? "REGULAR" : "WORKSHOP";
 }
 
+/** Keadaan stok center untuk satu pengajuan, supaya Owner tidak perlu membuka Stok Center dahulu. */
+export type RequestStock = { state: "FOUND"; group: string | null; quantity: number; need: number | null; variant: number | null; unit: "unit" | "g" } | { state: "UNKNOWN" | "NOT_READY" };
+const words = (value: string) => value.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+const same = (a: string, b: string) => words(a).join(" ") === words(b).join(" ");
+const colorWords: Record<string, string> = { yellow: "kuning", red: "merah", blue: "biru", black: "hitam", white: "putih", green: "hijau", orange: "oranye", purple: "ungu", grey: "abu", gray: "abu", brown: "cokelat", coklat: "cokelat" };
+const colors = (value: string) => words(value).map(word => colorWords[word] ?? word);
+
+export function requestStock(category: string, label: string, detail: Pick<CenterDetail, "stock" | "snapshot" | "linkedRows" | "needs" | "ready">): RequestStock | null {
+  if (category === "GENERAL") return null;
+  const sum = (rows: CenterStock[]) => rows.reduce((total, row) => total + row.quantity, 0);
+  if (category === "PRODUCT") {
+    const rows = detail.stock.filter(row => row.kind === "product" && same(row.label, label));
+    return rows.length ? { state: "FOUND", group: null, quantity: sum(rows), need: null, variant: null, unit: "unit" } : { state: "UNKNOWN" };
+  }
+  if (category === "ACCESSORY" && !detail.ready) return { state: "NOT_READY" };
+  const rows = classNeeds(detail).filter(row => row.kind === (category === "FILAMENT" ? "filament" : "accessory"));
+  const asked = colors(label);
+  const row = category === "ACCESSORY" ? rows.find(item => same(item.label, needLabel(label)))
+    // Warna paling lengkap yang seluruh katanya ada di nama pengajuan, misalnya "Sky Blue" sebelum "Biru".
+    : rows.filter(item => colors(item.label).length > 0 && colors(item.label).every(word => asked.includes(word))).sort((a, b) => colors(b.label).length - colors(a.label).length)[0];
+  if (!row) return { state: "UNKNOWN" };
+  const variants = detail.stock.filter(item => item.kind === "accessory" && same(item.label, label));
+  const grouped = row.kind === "accessory" && row.items > 1;
+  return { state: "FOUND", group: grouped ? row.label : null, quantity: row.stock ?? 0, need: (row.workshop ?? 0) + (row.regular ?? 0) || null,
+    variant: grouped && variants.length ? sum(variants) : null, unit: row.kind === "filament" ? "g" : "unit" };
+}
+
 export function attentionRows(needs: NeedRow[], low: LowReport[]): AttentionRow[] {
   const weight = ({ need }: AttentionRow) => need.short > 0 ? 0 : need.stock === 0 ? 1 : 2;
   return needs.map(need => ({ need, reporter: need.kind === "accessory" ? low.find(l => l.key === need.key)?.actor ?? null : null }))

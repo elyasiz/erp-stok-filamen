@@ -1,8 +1,8 @@
 import { requireUser, accessErrorResponse } from "@/lib/auth";
 import { authInput } from "@/lib/auth-route";
 import { AccessoryError } from "@/lib/accessory-input";
-import { getProcurement, saveProcurement } from "@/lib/procurement-db";
-import { parseProcurement, procurementFilter } from "@/lib/procurement-input";
+import { getProcurement, saveProcurements } from "@/lib/procurement-db";
+import { parseProcurement, parseProcurementBatch, procurementFilter } from "@/lib/procurement-input";
 
 export const dynamic = "force-dynamic";
 
@@ -23,8 +23,9 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const actor = await requireUser(request);
-    const command = parseProcurement(await authInput(request), actor);
-    await saveProcurement(command, actor);
-    return Response.json({ id: command.id }, { status: 201 });
+    const input = await authInput(request);
+    const commands = "items" in input ? parseProcurementBatch(input, actor) : [parseProcurement(input, actor)];
+    await saveProcurements(commands, actor);
+    return Response.json({ id: commands[0].id, saved: commands.length }, { status: 201 });
   } catch (error) { return failure(error); }
 }
