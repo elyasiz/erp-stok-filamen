@@ -1,6 +1,6 @@
 import { isStaff, type Actor } from "./account-types";
 import { AccessoryError, amount, branchName, field, identifier, itemLabel, readNeededOn } from "./accessory-input";
-import { categoryLabels, isPurpose, purposeLabels, statusLabels, type Category, type ProcurementStatus, type Purpose, type PurposeFilter } from "./procurement-data";
+import { categoryLabels, isPurpose, purposeLabels, statusGroups, statusLabels, type Category, type Purpose, type PurposeFilter, type StatusFilter } from "./procurement-data";
 
 export type ProcurementCommand =
   | { id: string; action: "submit"; branch: string; label: string; category: Category; purpose: Purpose; quantity: number; unit: string; neededOn: string | null; note: string }
@@ -39,12 +39,24 @@ export function parseProcurement(raw: Record<string, unknown>, actor: Actor): Pr
     note: field(raw.note ?? "", action === "reject" ? "alasan penolakan" : "catatan", 500, action === "reject" ? 3 : 0) };
 }
 
+const batchLimit = 50;
+/** Beberapa pengajuan sekaligus: semuanya tersimpan atau tidak sama sekali. */
+export function parseProcurementBatch(raw: Record<string, unknown>, actor: Actor): ProcurementCommand[] {
+  const { action, items } = raw;
+  if (action !== "approve" && action !== "ship" && action !== "classify") throw new AccessoryError(400, "Tindakan ini hanya bisa dilakukan satu per satu.");
+  if (!Array.isArray(items) || !items.length || items.length > batchLimit) throw new AccessoryError(400, `Pilih 1 sampai ${batchLimit} pengajuan.`);
+  const commands = items.map(item => parseProcurement({ id: item?.id, requestId: item?.requestId, action, purpose: raw.purpose }, actor));
+  const unique = (values: string[]) => new Set(values).size === values.length;
+  if (!unique(commands.map(command => command.id)) || !unique(items.map(item => String(item.requestId).toLowerCase()))) throw new AccessoryError(400, "Ada pengajuan yang terpilih dua kali. Muat ulang daftar.");
+  return commands;
+}
+
 export function procurementFilter(query: URLSearchParams) {
   const rawStatus = query.get("status");
-  if (rawStatus && rawStatus !== "IN_TRANSIT" && !Object.hasOwn(statusLabels, rawStatus)) throw new AccessoryError(400, "Filter status tidak valid.");
+  if (rawStatus && !Object.hasOwn(statusGroups, rawStatus) && !Object.hasOwn(statusLabels, rawStatus)) throw new AccessoryError(400, "Filter status tidak valid.");
   const purpose = query.get("purpose");
   if (purpose && purpose !== "UNSET" && !isPurpose(purpose)) throw new AccessoryError(400, "Filter kelas tidak valid.");
   const before = query.get("before");
   if (before && !/^[1-9]\d{0,17}$/.test(before)) throw new AccessoryError(400, "Halaman tidak valid.");
-  return { branch: query.get("branch") ? branchName(query.get("branch")) : null, status: (rawStatus || null) as ProcurementStatus | null, purpose: (purpose || null) as PurposeFilter | null, before: before || null };
+  return { branch: query.get("branch") ? branchName(query.get("branch")) : null, status: (rawStatus || null) as StatusFilter | null, purpose: (purpose || null) as PurposeFilter | null, before: before || null };
 }

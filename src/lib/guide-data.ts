@@ -70,9 +70,9 @@ export const guides: Guide[] = [
       { title: "Isi kebutuhannya", text: "Pilih untuk Workshop, Reguler, atau Nonkelas. Setelah itu isi center, jenis dan nama barang, jumlah, tanggal, dan alasannya. Akhiri dengan Kirim pengajuan." },
       { title: "Pantau statusnya", text: "Statusnya berubah dari Diajukan, Disetujui, sampai Dikirim. Tekan pengajuannya untuk melihat riwayat." },
       { title: "Catat penerimaan", text: "Setelah barang tiba, isi jumlah yang benar-benar datang. Filamen, perlengkapan, dan produk langsung menambah stok center." },
-      { title: "Setujui atau tolak", text: "Buka pengajuan berstatus Diajukan. Kalau ditolak, alasannya wajib diisi.", staff: true },
-      { title: "Catat pengiriman", text: "Tekan saat barangnya dikirim ke center, supaya coach bisa mencatat penerimaan.", staff: true },
-      { title: "Tentukan kelas", text: "Untuk pengajuan lama yang bertanda Belum ditentukan, pilih Workshop, Reguler, atau Nonkelas. Kalau salah pilih, tekan Ubah kelas.", staff: true },
+      { title: "Setujui atau tolak", text: "Buka Perlu disetujui, centang barangnya, lalu tekan Setujui. Untuk menolak, buka pengajuannya dan isi alasannya.", staff: true },
+      { title: "Beli dan kirim", text: "Di Perlu dikirim, tekan Salin daftar belanja untuk pembelian. Setelah barang dikirim ke center, centang barangnya dan catat dikirim supaya coach bisa mencatat penerimaan.", staff: true },
+      { title: "Tentukan kelas", text: "Untuk pengajuan lama yang bertanda Belum ditentukan, centang barangnya lalu pilih kelasnya sekaligus. Kalau salah pilih, buka pengajuannya dan tekan Ubah kelas.", staff: true },
     ],
     questions: [
       { ask: "Barangnya untuk Workshop dan Reguler sekaligus?", answer: "Buat dua pengajuan supaya jumlah tiap kelas jelas. Setelah tiba, stoknya tetap satu rak dan boleh dipakai kelas mana pun." },

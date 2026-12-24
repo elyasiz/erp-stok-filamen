@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { ChevronDown, ClipboardList, Plus, RefreshCw, X } from "lucide-react";
+import { ChevronDown, ClipboardList, Copy, Plus, RefreshCw, X } from "lucide-react";
 import { isStaff } from "@/lib/account-types";
 import { initialCatalog } from "@/lib/accessory-data";
-import { actionLabels, canReceive, categoryLabels, procurementLeadDays, purposeLabels, statusLabels, unsetPurpose, type Category, type ProcurementPage, type ProcurementRow, type Purpose, type PurposeFilter } from "@/lib/procurement-data";
+import { actionLabels, canReceive, categoryLabels, procurementLeadDays, purposeLabels, queueLabels, shoppingText, statusLabels, unsetPurpose, type Category, type ProcurementPage, type ProcurementRow, type Purpose, type PurposeFilter, type Queue } from "@/lib/procurement-data";
+import type { RequestStock } from "@/lib/center-data";
 import { useAuth } from "./auth-provider";
 import { ProcurementDateField } from "./procurement-date-field";
 import { formatDate } from "./report-state";
@@ -13,7 +14,7 @@ import "./accessories.css";
 import "./procurement.css";
 
 export type RequestItem = { category: Category; label: string; purpose?: Purpose | null };
-type FormValues = Record<string, string | number>;
+type FormValues = Record<string, string | number | { requestId: string }[]>;
 type Save = (values: FormValues) => Promise<void>;
 type NextAction = "approve" | "reject" | "ship" | "receive" | "classify";
 const buttons: Record<NextAction, string> = { approve: "Setujui", reject: "Tolak pengajuan", ship: "Catat pengiriman", receive: "Catat penerimaan", classify: "Tentukan kelas" };
@@ -29,7 +30,28 @@ function PurposeField({ initial, focus }: { initial?: Purpose | null; focus?: bo
     {!focus && <small>Kalau untuk Workshop dan Reguler, buat dua pengajuan. Stoknya tetap satu rak.</small>}</fieldset>;
 }
 
+const waitingDays = (at: string, now: number) => Math.floor((now - Date.parse(at)) / 86_400_000);
 const PurposeTag = ({ value }: { value: Purpose | null }) => <span className={value ? "proc-class" : "proc-class unset"}>{value ? purposeLabels[value] : unsetPurpose}</span>;
+
+const queues = Object.entries(queueLabels) as [Queue, string][];
+const emptyQueue: Record<Queue, string> = { SUBMITTED: "Tidak ada yang menunggu persetujuan.", APPROVED: "Tidak ada barang yang perlu dikirim.", WAITING: "Tidak ada kiriman dalam perjalanan.", HISTORY: "Belum ada pengajuan yang selesai." };
+
+function StockNote({ stock }: { stock: RequestStock }) {
+  if (stock.state !== "FOUND") return <small className="proc-stock unknown">{stock.state === "NOT_READY" ? "Stok awal center belum diisi" : "Nama ini belum ada di stok center"}</small>;
+  const { group, quantity, need, variant, unit } = stock;
+  const short = need === null ? quantity === 0 : quantity < need;
+  return <small className={short ? "proc-stock short" : "proc-stock"}>{group ? `Stok ${group} semua warna` : "Stok"} {number.format(quantity)}{need !== null && ` dari kebutuhan ${number.format(need)}`} {unit}
+    {variant !== null && `, warna ini ${number.format(variant)}`}</small>;
+}
+
+function ShoppingList({ rows }: { rows: ProcurementPage["shopping"] }) {
+  const [state, setState] = useState<"" | "copied" | "manual">("");
+  const text = shoppingText(rows);
+  return <div className="proc-shopping"><div><strong>Daftar belanja</strong><span>{rows.length} jenis barang, sudah dijumlahkan dari semua center yang tampil.</span></div>
+    <button type="button" className="button secondary" onClick={async () => { try { await navigator.clipboard.writeText(text); setState("copied"); } catch { setState("manual"); } }}><Copy size={16} />Salin daftar belanja</button>
+    <p role="status">{state === "copied" ? "Tersalin. Tempelkan ke WhatsApp." : state === "manual" ? "Browser menolak menyalin. Salin teks di bawah ini." : ""}</p>
+    {state === "manual" && <textarea readOnly rows={Math.min(10, rows.length + 2)} value={text} aria-label="Daftar belanja" onFocus={e => e.currentTarget.select()} />}</div>;
+}
 
 function RequestForm({ centers, center, fixed, manager, item, busy, onClose, save }: { fixed?: boolean; manager: boolean; item?: RequestItem; centers: string[]; center: string; busy: boolean; onClose: () => void; save: Save }) {
   const [category, setCategory] = useState<Category>(item?.category ?? "ACCESSORY");
@@ -112,14 +134,17 @@ function RequestDetail({ row, manager, busy, save }: { row: ProcurementRow; mana
 
 export default function ProcurementView({ fixedCenter, initialAction, initialItem, onChanged }: { initialItem?: RequestItem; fixedCenter?: string; initialAction?: "submit" | "receive"; onChanged?: () => void }) {
   const { user } = useAuth();
-  const manager = Boolean(user && isStaff(user));
-  const [center, setCenter] = useState(fixedCenter ?? ""), [status, setStatus] = useState(initialAction === "receive" ? "IN_TRANSIT" : "");
+  const manager = Boolean(user && isStaff(user)), owner = user?.role === "OWNER";
+  // Meja kerja Owner/Admin. Di dalam Stok Center tetap berupa daftar biasa untuk center itu.
+  const desk = manager && !fixedCenter;
+  const [center, setCenter] = useState(fixedCenter ?? ""), [status, setStatus] = useState(initialAction === "receive" ? "IN_TRANSIT" : desk ? "SUBMITTED" : "");
+  const [picked, setPicked] = useState<string[]>([]);
   const [purpose, setPurpose] = useState<PurposeFilter | "">("");
   const [cursors, setCursors] = useState<string[]>([]), [revision, setRevision] = useState(0);
   const [centers, setCenters] = useState<string[]>([]), [entry, setEntry] = useState<{ key: string; page?: ProcurementPage; error?: string } | null>(null);
   const [form, setForm] = useState(initialAction === "submit"), [expanded, setExpanded] = useState(""), [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState(""), [error, setError] = useState("");
-  const inFlight = useRef(false), pending = useRef<{ fingerprint: string; id: string } | null>(null);
+  const inFlight = useRef(false), pending = useRef<{ fingerprint: string; id: string; items?: { id: string; requestId: string }[] } | null>(null);
   const query = new URLSearchParams({ branch: center, status, purpose, before: cursors.at(-1) ?? "" }).toString();
   const key = `${query}#${revision}`;
   const current = entry?.key === key ? entry : null;
@@ -139,23 +164,29 @@ export default function ProcurementView({ fixedCenter, initialAction, initialIte
     return () => controller.abort();
   }, [key, query]);
 
-  function resetSelection() { setCursors([]); setExpanded(""); setNotice(""); setError(""); }
+  function resetSelection() { setPicked([]); setCursors([]); setExpanded(""); setNotice(""); setError(""); }
+  function openQueue(name: Queue) { setStatus(name); resetSelection(); }
   async function save(values: FormValues) {
     if (inFlight.current) return;
     inFlight.current = true; setBusy(true); setError(""); setNotice("");
     const fingerprint = JSON.stringify(values);
     try {
-      if (pending.current?.fingerprint !== fingerprint) pending.current = { fingerprint, id: crypto.randomUUID() };
-      const id = pending.current.id;
-      const response = await fetch("/api/v1/procurement", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...values, id }) });
+      if (pending.current?.fingerprint !== fingerprint) pending.current = { fingerprint, id: crypto.randomUUID(),
+        ...(Array.isArray(values.items) ? { items: values.items.map(item => ({ ...item, id: crypto.randomUUID() })) } : {}) };
+      const { id, items } = pending.current;
+      const response = await fetch("/api/v1/procurement", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(items ? { ...values, items } : { ...values, id }) });
       const result = await response.json();
       if (!response.ok) throw new Error(result.message ?? "Pengadaan belum tersimpan.");
       pending.current = null;
       if (values.action === "submit") {
         setCenter(String(values.branch).trim().replace(/\s+/g, " ").toUpperCase());
-        setStatus(""); setPurpose(""); setCursors([]); setExpanded(id); setForm(false); setNotice("Pengajuan tersimpan dan menunggu persetujuan.");
+        setStatus(desk ? owner ? "APPROVED" : "SUBMITTED" : ""); setPicked([]); setPurpose(""); setCursors([]); setExpanded(id); setForm(false);
+        setNotice(owner ? "Pengajuan tersimpan dan langsung masuk Perlu dikirim." : "Pengajuan tersimpan dan menunggu persetujuan.");
       } else {
-        setNotice(values.action === "classify" ? "Kelas pengajuan tersimpan." : values.action === "receive" ? "Penerimaan tersimpan." : "Status pengajuan diperbarui.");
+        const count = items ? `${items.length} barang` : "Barang";
+        setNotice(values.action === "classify" ? items ? `Kelas ${count} tersimpan.` : "Kelas pengajuan tersimpan." : values.action === "receive" ? "Penerimaan tersimpan."
+          : values.action === "approve" ? `${count} disetujui dan pindah ke Perlu dikirim.` : values.action === "ship" ? `${count} tercatat dikirim dan pindah ke Dalam perjalanan.` : "Pengajuan ditolak dan pindah ke Riwayat.");
+        if (values.action !== "classify") setPicked([]);
         setCursors([]);
       }
       setRevision(v => v + 1);
@@ -164,38 +195,56 @@ export default function ProcurementView({ fixedCenter, initialAction, initialIte
     finally { inFlight.current = false; setBusy(false); }
   }
 
-  const page = current?.page, counts = page?.counts ?? (entry?.page?.counts || null);
+  const page = current?.page, counts = page?.counts ?? (entry?.page?.counts || null), totals = page?.queues ?? (entry?.page?.queues || null);
+  const canPick = desk && (status === "SUBMITTED" || status === "APPROVED");
+  const rows = page?.rows ?? [], chosen = rows.filter(row => picked.includes(row.id)), unset = chosen.filter(row => !row.purpose);
+  const groups = desk ? [...new Set(rows.map(row => row.branch))].sort().map(branch => rows.filter(row => row.branch === branch)) : [rows];
+  const toggle = (ids: string[], on: boolean) => setPicked(list => on ? [...new Set([...list, ...ids])] : list.filter(id => !ids.includes(id)));
+  const batch = (action: NextAction, list: ProcurementRow[], extra: FormValues = {}) => void save({ action, items: list.map(row => ({ requestId: row.id })), ...extra });
+  const [today] = useState(() => Date.now());
   return <div className="acc-workspace proc-workspace">
-    <div className="module-heading"><div><h1>Pengadaan Barang</h1><p>Ajukan kebutuhan center paling lambat H-{procurementLeadDays}, yaitu {procurementLeadDays} hari kalender sebelum barang dibutuhkan.</p></div>
-      {!form && <button className="button primary" disabled={busy} onClick={() => { setForm(true); setExpanded(""); setError(""); setNotice(""); }}><Plus size={17} />Ajukan barang</button>}</div>
+    <div className="module-heading"><div><h1>Pengadaan Barang</h1><p>{desk ? "Setujui pengajuan, kirim barangnya, lalu pantau sampai diterima center." : <>Ajukan kebutuhan center paling lambat H-{procurementLeadDays}, yaitu {procurementLeadDays} hari kalender sebelum barang dibutuhkan.</>}</p></div>
+      {!form && <button className={desk ? "button secondary" : "button primary"} disabled={busy} onClick={() => { setForm(true); setExpanded(""); setError(""); setNotice(""); }}><Plus size={17} />Ajukan barang</button>}</div>
     {notice && <div role="status" className="acc-message">{notice}</div>}
     {error && <div role="alert" className="acc-message acc-error">{error}</div>}
     {form && <RequestForm item={initialItem} manager={manager} fixed={!!fixedCenter} centers={centers} center={center} busy={busy} save={save} onClose={() => { setForm(false); setError(""); }} />}
+    {desk && <div className="proc-queues" role="group" aria-label="Antrean pengadaan">{queues.map(([key, label]) =>
+      <button key={key} type="button" disabled={busy} aria-pressed={status === key} onClick={() => openQueue(key)}><b>{totals ? number.format(totals[key]) : "–"}</b><span>{label}</span></button>)}</div>}
     <section className="acc-panel">
-      <div className="acc-section-head"><h2>{manager ? "Daftar pengajuan" : "Pengajuan saya"}</h2>
+      <div className="acc-section-head"><h2>{desk ? queueLabels[status as Queue] : manager ? "Daftar pengajuan" : "Pengajuan saya"}</h2>
         <button type="button" disabled={busy} className="acc-icon" onClick={() => { setRevision(v => v + 1); setError(""); }} aria-label="Muat ulang daftar"><RefreshCw size={17} /></button></div>
       <div className="proc-filters"><label className="acc-inline-field">Center<select value={center} disabled={busy || !!fixedCenter} onChange={e => { setCenter(e.target.value); resetSelection(); }}>
         <option value="">Semua center</option>{Array.from(new Set([...centers, ...(center ? [center] : [])])).sort().map(name => <option key={name}>{name}</option>)}</select></label>
-        <label className="acc-inline-field">Status<select value={status} disabled={busy} onChange={e => { setStatus(e.target.value); resetSelection(); }}>
-          <option value="">Semua status</option><option value="IN_TRANSIT">Kiriman berjalan</option>{Object.entries(statusLabels).map(([code, label]) => <option value={code} key={code}>{label}</option>)}</select></label></div>
+        {!desk && <label className="acc-inline-field">Status<select value={status} disabled={busy} onChange={e => { setStatus(e.target.value); resetSelection(); }}>
+          <option value="">Semua status</option><option value="IN_TRANSIT">Kiriman berjalan</option>{Object.entries(statusLabels).map(([code, label]) => <option value={code} key={code}>{label}</option>)}</select></label>}</div>
       <div className="proc-chips" role="group" aria-label="Saring menurut kelas">{purposeFilters.filter(([key]) => key !== "UNSET" || purpose === key || !!counts?.UNSET).map(([key, label]) =>
         <button key={key} type="button" disabled={busy} aria-pressed={purpose === key} onClick={() => { setPurpose(key); resetSelection(); }}>{label}{counts && <b>{number.format(key ? counts[key] : Object.values(counts).reduce((sum, n) => sum + n, 0))}</b>}</button>)}</div>
+      {desk && status === "APPROVED" && !!page?.shopping.length && <ShoppingList key={shoppingText(page.shopping)} rows={page.shopping} />}
       {current?.error ? <p className="acc-message acc-error" role="alert">{current.error} <button className="acc-text" onClick={() => setRevision(v => v + 1)}>Coba lagi</button></p> :
         !page ? <p className="acc-empty" role="status">Memuat pengajuan…</p> : page.rows.length === 0 ? <div className="proc-empty"><ClipboardList size={26} />
-          <strong>{center || status || purpose ? "Belum ada pengajuan yang sesuai filter." : "Belum ada pengajuan barang."}</strong>
-          {(center || status || purpose) && <button className="acc-text" onClick={() => { setCenter(fixedCenter ?? ""); setStatus(""); setPurpose(""); resetSelection(); }}>Tampilkan semua pengajuan</button>}</div> :
-        <div className="proc-list">{page.rows.map(row => <article className="proc-request" key={row.id}>
+          <strong>{desk && !center && !purpose ? emptyQueue[status as Queue] : center || status || purpose ? "Belum ada pengajuan yang sesuai filter." : "Belum ada pengajuan barang."}</strong>
+          {(center || (!desk && status) || purpose) && <button className="acc-text" onClick={() => { setCenter(fixedCenter ?? ""); if (!desk) setStatus(""); setPurpose(""); resetSelection(); }}>Tampilkan semua pengajuan</button>}</div> :
+        groups.map(group => <div className="proc-group" key={desk ? group[0].branch : "all"}>
+        {desk && <div className="proc-group-head">{canPick ? <label><input type="checkbox" disabled={busy} checked={group.every(row => picked.includes(row.id))} onChange={e => toggle(group.map(row => row.id), e.target.checked)} />
+          <CenterTag color={group[0].centerColor}>{group[0].branch}</CenterTag><span>Pilih semua ({group.length})</span></label> : <CenterTag color={group[0].centerColor}>{group[0].branch}</CenterTag>}</div>}
+        <div className="proc-list">{group.map(row => <article className={canPick ? "proc-request pick" : "proc-request"} key={row.id}>
+          {canPick && <label className="proc-pick"><input type="checkbox" disabled={busy} checked={picked.includes(row.id)} onChange={e => toggle([row.id], e.target.checked)} aria-label={`Pilih ${row.item}, ${row.number}`} /></label>}
           <button className="proc-summary" type="button" disabled={busy} aria-expanded={expanded === row.id} aria-controls={`proc-${row.id}`}
             onClick={() => { setExpanded(expanded === row.id ? "" : row.id); setError(""); }}>
-            <span className="proc-item"><small>{row.number} <CenterTag color={row.centerColor}>{row.branch}</CenterTag></small><strong>{row.item}</strong><small><PurposeTag value={row.purpose} />{row.actor} · {formatDate(row.at, false)}</small></span>
+            <span className="proc-item"><small>{row.number} {!desk && <CenterTag color={row.centerColor}>{row.branch}</CenterTag>}</small><strong>{row.item}</strong><small><PurposeTag value={row.purpose} />{row.actor} · {formatDate(row.at, false)}{desk && row.status === "SUBMITTED" && waitingDays(row.at, today) > 0 && ` · menunggu ${waitingDays(row.at, today)} hari`}</small>
+              {desk && row.stock && <StockNote stock={row.stock} />}</span>
             <span className="proc-quantity"><strong>{number.format(row.quantity)} {row.unit}</strong><small>{categoryLabels[row.category]}</small></span>
-            <span className={`proc-status s-${row.status.toLowerCase()}`}>{statusLabels[row.status]}</span><ChevronDown size={18} aria-hidden="true" /></button>
+            {!canPick && <span className={`proc-status s-${row.status.toLowerCase()}`}>{statusLabels[row.status]}</span>}<ChevronDown size={18} aria-hidden="true" /></button>
           <div id={`proc-${row.id}`} hidden={expanded !== row.id}>{expanded === row.id &&
             <RequestDetail key={`${row.id}-${revision}`} row={row} manager={manager} busy={busy} save={save} />}</div>
-        </article>)}</div>}
+        </article>)}</div></div>)}
+      {canPick && chosen.length > 0 && <div className="proc-bulk" role="group" aria-label="Tindakan untuk barang terpilih"><strong>{chosen.length} barang dipilih</strong>
+        {unset.length > 0 && <label>{unset.length} belum ada kelasnya<select value="" disabled={busy} onChange={e => batch("classify", unset, { purpose: e.target.value })}><option value="">Pilih kelas</option>{purposes.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>}
+        <button type="button" className="button secondary" disabled={busy} onClick={() => setPicked([])}>Batal pilih</button>
+        <button type="button" className="button primary" disabled={busy} onClick={() => batch(status === "SUBMITTED" ? "approve" : "ship", chosen)}>{busy ? "Menyimpan…" : status === "SUBMITTED" ? `Setujui ${chosen.length} barang` : `Catat ${chosen.length} barang dikirim`}</button></div>}
       {(cursors.length > 0 || page?.next) && <div className="proc-pager">
-        <button className="button secondary" disabled={busy || !cursors.length} onClick={() => { setCursors(p => p.slice(0, -1)); setExpanded(""); }}>Sebelumnya</button>
-        <span>Halaman {cursors.length + 1}</span><button className="button secondary" disabled={busy || !page?.next} onClick={() => { if (page?.next) { setCursors([...cursors, page.next]); setExpanded(""); } }}>Berikutnya</button></div>}
+        <button className="button secondary" disabled={busy || !cursors.length} onClick={() => { setPicked([]); setCursors(p => p.slice(0, -1)); setExpanded(""); }}>Sebelumnya</button>
+        <span>Halaman {cursors.length + 1}</span><button className="button secondary" disabled={busy || !page?.next} onClick={() => { if (page?.next) { setPicked([]); setCursors([...cursors, page.next]); setExpanded(""); } }}>Berikutnya</button></div>}
     </section>
   </div>;
 }
