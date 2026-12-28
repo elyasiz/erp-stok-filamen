@@ -14,6 +14,7 @@ import { initials, ProfileView } from "@/components/accounts-view";
 import MyUsageView from "@/components/my-usage-view";
 import { isStaff, roleLabels, type AppUser } from "@/lib/account-types";
 import { guideHash, guideLink, isGuideHash } from "@/lib/guide-data";
+import { spoolHash } from "@/lib/spool-label";
 
 const navigation: Array<{ label: string; items: Array<{ label: string; icon: LucideIcon; view: ViewId; count?: string }> }> = [
   {
@@ -154,6 +155,7 @@ function viewFromHash(): ViewId {
   if (typeof window === "undefined") return "dashboard";
   if (window.location.hash === "#printing-hub") return "printing-school";
   if (isGuideHash(window.location.hash)) return "guide";
+  if (window.location.hash.startsWith(spoolHash)) return "center"; // Label QR gulungan; Stok Center membaca nomornya.
   if (window.location.hash === "#stok-aksesori") return "center"; // Menu lama, kini bagian dari Stok Center.
   return (Object.entries(viewHashes).find(([, hash]) => hash === window.location.hash)?.[0] as ViewId | undefined) ?? "dashboard";
 }

@@ -16,6 +16,9 @@ export function ensureCenterSchema() {
     await sql.transaction([
       sql`select pg_advisory_xact_lock(13826410)`,
       sql`insert into accessory_branches(name) values ('BSD 2') on conflict do nothing`,
+      sql`alter table accessory_branches add column if not exists label_key uuid not null default gen_random_uuid()`,
+      sql`create or replace function tidigo_spool_code(p_branch text, p_row integer) returns text language sql stable as $$
+        select upper(left(md5(label_key::text||':'||p_row),4)) from accessory_branches where name=p_branch $$`,
       sql`create table if not exists center_coaches (user_id uuid primary key references app_users, branch text not null references accessory_branches)`,
       sql`create table if not exists center_access (user_id uuid not null references app_users, branch text not null references accessory_branches, primary key (user_id, branch))`,
       sql`create or replace function tidigo_coach_center(p_user uuid, p_branch text) returns boolean language sql stable as $$
