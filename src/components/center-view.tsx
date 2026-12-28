@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Boxes, CalendarCheck, Layers, Package, PackagePlus, ClipboardCheck, ClipboardList, Disc3, History, MapPin, LayoutDashboard, Truck, X } from "lucide-react";
 import { useAuth } from "./auth-provider";
 import { isStaff } from "@/lib/account-types";
@@ -10,6 +10,9 @@ import ProcurementView, { type RequestItem } from "./procurement-view";
 import CenterAttention from "./center-attention";
 import CenterNeeds from "./center-needs";
 import SpoolShelf from "./center-spools";
+import SpoolLabels from "./center-labels";
+import { CameraBarcodeScanner } from "./receipt-view";
+import { readSpoolCode, spoolHash, type SpoolTarget } from "@/lib/spool-label";
 import { CenterRecap, SpoolUsage } from "./center-recap";
 import { CenterHistory, CenterReport } from "./center-report";
 import CenterImport, { type SaveCenter } from "./center-import";
@@ -27,6 +30,15 @@ const actions=[["Pakai filamen",Disc3,"Sebelum mencetak"],["Rekap mingguan",Cale
 const nf=new Intl.NumberFormat("id-ID");
 const unit=(s:CenterStock)=>s.kind==="filament"?"g":"unit";
 const stockName=(s:CenterStock)=>s.kind==="filament"?s.code+" · "+s.label+" "+s.color:s.label;
+const scanCopy={title:"Scan label gulungan",badge:"QR · GULUNGAN CENTER",guide:"Arahkan kamera ke kode QR di label gulungan.",manual:"Atau ketik kode di label",example:"Contoh: 7-A3F9"};
+const unknownLabel="Label tidak dikenali. Scan label QR gulungan center, atau ketik kode lengkapnya, contoh 7-A3F9.";
+/** Alamat dari label QR dipakai sekali, supaya memuat ulang halaman tidak membuka form yang sama lagi. */
+function takeSpoolLink(){
+  const hash=window.location.hash;
+  if(!hash.startsWith(spoolHash))return null;
+  window.history.replaceState(window.history.state,"",window.location.pathname+window.location.search+"#stok-center");
+  return {target:readSpoolCode(hash)};
+}
 async function read<T>(branch:string,signal:AbortSignal):Promise<T>{
   const r=await fetch("/api/v1/centers"+(branch?"?"+new URLSearchParams({branch}):""),{cache:"no-store",signal});
   const data=await r.json();if(!r.ok)throw new Error(data.message);return data;
@@ -46,26 +58,35 @@ function StockCountForm({stock,busy,save}:{stock:CenterStock[];busy:boolean;save
 export default function CenterView(){
   const {user}=useAuth(), staff=!!user && isStaff(user);
   const [dir,setDir]=useState<Directory|null>(null),[branch,setBranch]=useState<string|null>(null),[entry,setEntry]=useState<{branch:string;data:CenterDetail}|null>(null);
-  const [tab,setTab]=useState("Ringkasan"),[action,setAction]=useState(""),[ask,setAsk]=useState<RequestItem|undefined>(),[rev,setRev]=useState(0),[spool,setSpool]=useState<number|null>(null);
+  const [tab,setTab]=useState("Ringkasan"),[action,setAction]=useState(""),[ask,setAsk]=useState<RequestItem|undefined>(),[rev,setRev]=useState(0),[spool,setSpool]=useState<SpoolTarget|null>(null);
   const [error,setError]=useState(""),[notice,setNotice]=useState(""),[busy,setBusy]=useState(false),[search,setSearch]=useState("");
+  const [turn,setTurn]=useState(0),[scanning,setScanning]=useState(false),[labels,setLabels]=useState(false);
   const pending=useRef({key:"",id:""}), flight=useRef(false);
   const panel=useRef<HTMLDivElement>(null);
-  useEffect(()=>{if(action)panel.current?.scrollIntoView({block:"start",behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth"});},[action,ask,spool]);
   const nav=useRef<HTMLElement>(null);
   useEffect(()=>{
     const bar=nav.current,item=bar?.querySelector<HTMLElement>("[aria-current]");
     if(bar&&item)bar.scrollLeft+=item.getBoundingClientRect().left-bar.getBoundingClientRect().left-(bar.clientWidth-item.clientWidth)/2;
   },[tab]);
-  const start=(name:string,item?:RequestItem,row:number|null=null)=>{setAsk(item);setSpool(row);setTab("Ringkasan");setAction(name);};
+  const start=(name:string,item?:RequestItem,target:SpoolTarget|null=null)=>{setAsk(item);setSpool(target);setTurn(t=>t+1);setTab("Ringkasan");setAction(name);};
+  const openSpool=useCallback((target:SpoolTarget|null,list:Directory["branches"])=>{
+    setNotice("");
+    if(!target || !list.some(b=>b.name===target.branch)){setError(target?"Label ini milik center yang tidak bisa Anda buka.":unknownLabel);return;}
+    setError("");setSearch("");setLabels(false);setBranch(target.branch);setAsk(undefined);setSpool(target);setTurn(t=>t+1);setTab("Ringkasan");setAction("Pakai filamen");
+  },[]);
   const displayName=(name:string)=>dir?.branches.find(b=>b.name===name)?.displayName || centerLabel(name);
   const tone=(name:string)=>dir?.branches.find(b=>b.name===name)?.color;
   const defaultCenter=dir?.branches.length===1 ? dir.branches[0].name : "";
   const selected=staff ? (branch??defaultCenter) : ((dir?.branches.find(b=>b.name===branch)??dir?.branches[0])?.name??"");
   const accessSaved=(message:string)=>{setNotice(message);setError("");setRev(v=>v+1);};
   const key=selected+"#"+rev,data=entry?.branch===selected?entry.data:null;
-  useEffect(()=>{const c=new AbortController();read<Directory>("",c.signal).then(r=>{if(!c.signal.aborted)setDir(r);}).catch(e=>{if(!c.signal.aborted)setError(e.message);});return()=>c.abort();},[rev]);
+  // Form dari label QR baru muncul setelah stok center termuat, jadi posisi layar menunggu datanya juga.
+  const loaded=!!data;
+  useEffect(()=>{if(action&&loaded)panel.current?.scrollIntoView({block:"start",behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth"});},[action,ask,spool,turn,loaded]);
+  useEffect(()=>{const c=new AbortController();read<Directory>("",c.signal).then(r=>{if(c.signal.aborted)return;setDir(r);const link=takeSpoolLink();if(link)openSpool(link.target,r.branches);}).catch(e=>{if(!c.signal.aborted)setError(e.message);});return()=>c.abort();},[rev,openSpool]);
+  useEffect(()=>{if(!dir)return;const scan=()=>{const link=takeSpoolLink();if(link)openSpool(link.target,dir.branches);};window.addEventListener("hashchange",scan);return()=>window.removeEventListener("hashchange",scan);},[dir,openSpool]);
   useEffect(()=>{if(!selected)return;const c=new AbortController();read<CenterDetail>(selected,c.signal).then(r=>{if(!c.signal.aborted)setEntry({branch:selected,data:r});}).catch(e=>{if(!c.signal.aborted)setError(e.message);});return()=>c.abort();},[key,selected]);
-  function choose(v:string){setBranch(v);setAction("");setTab("Ringkasan");setNotice("");setError("");setSearch("");}
+  function choose(v:string){setLabels(false);setBranch(v);setAction("");setTab("Ringkasan");setNotice("");setError("");setSearch("");}
   const save:SaveCenter=async(values,msg)=>{
     if(flight.current)return false;
     flight.current=true;setBusy(true);setNotice("");setError("");
@@ -102,11 +123,11 @@ export default function CenterView(){
     <details className="acc-panel"><summary>Tambah center</summary><form className="acc-form" onSubmit={async e=>{e.preventDefault();const name=String(new FormData(e.currentTarget).get("name")).trim().replace(/\s+/g," ").toUpperCase();if(await save({action:"create",branch:name},"Center tersedia."))choose(name);}}><label>Nama center<input required maxLength={60} name="name"/></label><button disabled={busy} className="button primary">Simpan center</button></form></details></>:<p className="acc-panel">Akun Anda belum terhubung ke center. Minta Admin Stok mengatur akses Anda di Stok Center, bagian Coach per center.</p>)}
     {selected && !data && !error && <p role="status">Memuat stok {displayName(selected)}…</p>}
     {data && <div key={selected} className="center-sections">
-    <nav ref={nav} className="acc-tabs" aria-label="Bagian stok center">{tabs.map(([title,Icon])=><button key={title} aria-current={tab===title?"page":undefined} className={tab===title?"active":""} onClick={()=>{setTab(title);setAction("");setSearch("");}}><Icon size={16}/>{title}</button>)}</nav>
+    <nav ref={nav} className="acc-tabs" aria-label="Bagian stok center">{tabs.map(([title,Icon])=><button key={title} aria-current={tab===title?"page":undefined} className={tab===title?"active":""} onClick={()=>{setTab(title);setAction("");setSearch("");setLabels(false);}}><Icon size={16}/>{title}</button>)}</nav>
     {tab==="Ringkasan" && <>{recapDue && action!=="Rekap mingguan" && <div className="center-recap-due" role="status"><span><strong>Rekap perlengkapan {week.label} belum diisi.</strong> Hitung sisa barang di rak, pemakaiannya dihitung otomatis.</span><button className="button primary" onClick={()=>start("Rekap mingguan")}>Isi rekap</button></div>}
       <div className="center-actions" role="group" aria-label="Catat kegiatan center">{actions.map(([name,Icon,hint])=><button key={name} aria-pressed={action===name} onClick={()=>action===name?setAction(""):start(name)}><Icon size={20}/><strong>{name}</strong><small>{hint}</small></button>)}</div>
       {action && <div className="center-action-panel" ref={panel}>{(action==="Terima kiriman"||action==="Ajukan barang") ? <ProcurementView onChanged={()=>setRev(v=>v+1)} key={action+selected+(ask?.label??"")} initialItem={ask} fixedCenter={selected} initialAction={action==="Ajukan barang"?"submit":"receive"}/>
-        : <section className="acc-panel"><div className="acc-section-head"><h2>{action}</h2><button className="acc-icon" aria-label="Tutup" onClick={()=>setAction("")}><X size={18}/></button></div>{action==="Pakai filamen" && <SpoolUsage key={spool??0} start={spool} data={data} busy={busy} save={save}/>}
+        : <section className="acc-panel"><div className="acc-section-head"><h2>{action}</h2><button className="acc-icon" aria-label="Tutup" onClick={()=>setAction("")}><X size={18}/></button></div>{action==="Pakai filamen" && <SpoolUsage key={turn} start={spool} staff={staff} data={data} busy={busy} save={save} onScan={()=>setScanning(true)}/>}
       {action==="Rekap mingguan" && (recapDue ? <CenterRecap key={week.start} rows={recapRows(data,needs)} week={week} busy={busy} save={save} onDone={()=>setAction("")}/>
         : <p>{!data.ready||!accessories.length ? "Admin perlu mengisi saldo awal perlengkapan dahulu." : "Rekap "+week.label+" sudah diisi oleh "+data.recap?.actor+" pada "+formatDate(data.recap!.at)+". Rekap berikutnya dibuka hari Sabtu."}</p>)}
       {action==="Catat pemakaian" && <><p>Untuk barang rusak, hilang, atau terjual. Pemakaian kelas cukup lewat rekap mingguan.</p>
@@ -124,7 +145,8 @@ export default function CenterView(){
       {staff && <CenterManagement current={{name:selected,label:displayName(selected)}} choices={(dir?.branches??[]).map(b=>({name:b.name,label:displayName(b.name)}))} shipping={data.shipping} busy={busy} save={save} onRemoved={()=>choose("")}/>}
       {staff && dir && <details className="acc-panel"><summary>Coach center ini</summary><CoachAccess key={selected} dir={dir} center={selected} displayName={displayName} onSaved={accessSaved}/></details>}</>}
     {category==="accessory" && <CenterNeeds low={data.low} rows={needs} staff={staff} busy={busy} save={save} onRequest={item=>start("Ajukan barang",item)}/>}
-    {category==="filament" && data.snapshot && <SpoolShelf data={data} busy={busy} onUse={row=>start("Pakai filamen",undefined,row)}/>}
+    {category==="filament" && staff && labels && <SpoolLabels data={data} branch={selected} center={displayName(selected)} onClose={()=>setLabels(false)}/>}
+    {category==="filament" && data.snapshot && <SpoolShelf data={data} busy={busy} onUse={staff?row=>start("Pakai filamen",undefined,{branch:selected,row,code:""}):undefined} onScan={staff?undefined:()=>setScanning(true)} onLabels={staff&&!labels?()=>setLabels(true):undefined}/>}
     {category && <>
       {(category==="product" || category==="filament" && spools.length>0) && <section className="acc-panel"><div className="acc-section-head"><h2>{category==="filament"?"Filamen TIGOLAB yang terhubung":stockCategories[category]}</h2>{data.stock.some(r=>r.kind===category) && <input className="center-search" type="search" aria-label="Cari barang" placeholder="Cari barang" value={search} onChange={e=>setSearch(e.target.value)}/>}</div>
         {visibleStock.length ? <div className="acc-scroll"><table className="acc-table"><thead><tr><th>{category==="filament"?"Barcode dan filamen":"Nama barang dan varian"}</th><th>Saldo</th></tr></thead><tbody>
@@ -145,5 +167,6 @@ export default function CenterView(){
       {!data.counts.length && <p className="acc-empty">Belum ada hasil hitung yang diajukan.</p>}
       {data.counts.map(c=><article className="center-count" key={c.id}><strong>{c.label}</strong><p>Sistem {c.book} · Fisik {c.physical} · Selisih {nf.format(c.physical-c.book)} {c.unit}</p><small>{c.actor} · {formatDate(c.at)} · {c.note}</small>
       <p>{c.state==="PENDING"?"Menunggu pemeriksaan":(c.state==="APPROVED"?"Disetujui":"Ditolak")+" · "+c.reviewer}</p>{staff && c.state==="PENDING" && <div className="acc-tools">{[true,false].map(approve=><button key={String(approve)} disabled={busy} className="button secondary" onClick={()=>save({action:"review",countId:c.id,approve},approve?"Saldo opname disahkan.":"Hitungan ditolak.")}>{approve?"Setujui saldo":"Tolak hitungan"}</button>)}</div>}</article>)}</section></>}
-    </div>}</div>;
+    </div>}
+    {scanning && dir && <CameraBarcodeScanner contextLabel="STOK CENTER" copy={scanCopy} onClose={()=>setScanning(false)} onDetected={text=>{setScanning(false);openSpool(readSpoolCode(text,selected),dir.branches);}}/>}</div>;
 }

@@ -53,9 +53,12 @@ export function centerCommand(raw: Record<string, unknown>, actor: Actor) {
   if (raw.action === "spool") {
     if (raw.purpose !== "WORKSHOP" && raw.purpose !== "REGULAR" && raw.purpose !== "NON_CLASS") invalid("Pilih Workshop, Reguler, atau Nonkelas.");
     const grams = weight(raw.grams), book = weight(raw.book);
+    const scanned = typeof raw.code === "string" && /^[0-9A-F]{4}$/.test(raw.code) ? raw.code : "";
+    if (!scanned && !isStaff(actor)) invalid("Scan label gulungan dahulu sebelum mencatat pemakaian. Kalau tombol scan belum ada, muat ulang halaman.");
     if (grams <= 0 || grams > book) invalid("Gram yang dipakai harus lebih dari 0 dan tidak melebihi sisa gulungan.");
     return {...base,action:"spool" as const,row:amount(raw.row,1,"baris gulungan"),brand:field(raw.brand,"merek",100),color:field(raw.color,"warna",60),
-      book,grams,purpose:raw.purpose as "WORKSHOP"|"REGULAR"|"NON_CLASS",note:field(raw.note,"nama kelas atau kegiatan",300,3)};
+      book,grams,purpose:raw.purpose as "WORKSHOP"|"REGULAR"|"NON_CLASS",note:field(raw.note,"nama kelas atau kegiatan",300,3),
+      ...(scanned ? {code:scanned} : {})};
   }
   if (raw.action === "low") return {...base,action:"low" as const,key:itemLabel(raw.key).toLowerCase(),active:raw.active!==false};
   if (raw.action === "count") {

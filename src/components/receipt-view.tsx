@@ -148,7 +148,14 @@ function ReceiptDialog({ children, eyebrow, title, onClose, wide = false }: { ch
   );
 }
 
-export function CameraBarcodeScanner({ onDetected, onClose, contextLabel = "PEMINDAI BARCODE" }: { onDetected: (value: string) => void; onClose: () => void; contextLabel?: string }) {
+const barcodeCopy = {
+  title: "Scan barcode dengan kamera", badge: "CODE 128 · LABEL STOK",
+  guide: "Arahkan barcode Code 128 pada label Stok Filamen ke dalam kotak. Jaga label tetap datar dan cukup terang.",
+  manual: "Barcode manual", example: "Contoh: 6975337031170",
+};
+
+export function CameraBarcodeScanner({ onDetected, onClose, contextLabel = "PEMINDAI BARCODE", copy = barcodeCopy }: { onDetected: (value: string) => void; onClose: () => void; contextLabel?: string; copy?: typeof barcodeCopy }) {
+  const guide = copy.guide;
   const videoRef = useRef<HTMLVideoElement>(null);
   const detectedRef = useRef(onDetected);
   const [cameraState, setCameraState] = useState<"starting" | "active" | "manual" | "error">("starting");
@@ -181,7 +188,7 @@ export function CameraBarcodeScanner({ onDetected, onClose, contextLabel = "PEMI
         const reader = new BrowserMultiFormatReader(hints, { delayBetweenScanAttempts: 80, delayBetweenScanSuccess: 500 });
         if (stopped) return;
         setCameraState("active");
-        setMessage("Arahkan barcode Code 128 pada label Stok Filamen ke dalam kotak. Jaga label tetap datar dan cukup terang.");
+        setMessage(guide);
         scannerControls = await reader.decodeFromConstraints(
           { video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false },
           video,
@@ -204,7 +211,7 @@ export function CameraBarcodeScanner({ onDetected, onClose, contextLabel = "PEMI
 
     void start();
     return stop;
-  }, []);
+  }, [guide]);
 
   const applyManualCode = () => {
     const value = manualCode.trim();
@@ -214,16 +221,16 @@ export function CameraBarcodeScanner({ onDetected, onClose, contextLabel = "PEMI
   return (
     <div className="dialog-layer" role="presentation">
       <section className="camera-dialog" role="dialog" aria-modal="true" aria-labelledby="camera-title">
-        <div className="dialog-head"><div><span className="eyebrow">{contextLabel}</span><h2 id="camera-title">Scan barcode dengan kamera</h2></div><button className="icon-button" onClick={onClose} aria-label="Tutup kamera"><X size={18} /></button></div>
+        <div className="dialog-head"><div><span className="eyebrow">{contextLabel}</span><h2 id="camera-title">{copy.title}</h2></div><button className="icon-button" onClick={onClose} aria-label="Tutup kamera"><X size={18} /></button></div>
         <div className={`camera-viewport ${cameraState}`}>
           <video ref={videoRef} muted playsInline aria-label="Pratinjau kamera" />
           <div className="camera-frame"><i /><i /><i /><i /><span /></div>
-          <span className="camera-format-badge">CODE 128 · LABEL STOK</span>
+          <span className="camera-format-badge">{copy.badge}</span>
           {cameraState === "starting" ? <LoaderCircle className="camera-loader spin" size={30} /> : null}
           {cameraState === "error" ? <div className="camera-error"><Camera size={34} /><strong>Kamera tidak aktif</strong></div> : null}
         </div>
         <p className="camera-message" aria-live="polite">{message}</p>
-        <div className="camera-manual"><label><span>Barcode manual</span><input autoComplete="off" value={manualCode} onChange={(event) => setManualCode(event.target.value)} onKeyDown={(event) => event.key === "Enter" && applyManualCode()} placeholder="Contoh: 6975337031170" /></label><button className="button secondary" onClick={applyManualCode} disabled={!manualCode.trim()}><Check size={16} /> Gunakan kode</button></div>
+        <div className="camera-manual"><label><span>{copy.manual}</span><input autoComplete="off" value={manualCode} onChange={(event) => setManualCode(event.target.value)} onKeyDown={(event) => event.key === "Enter" && applyManualCode()} placeholder={copy.example} /></label><button className="button secondary" onClick={applyManualCode} disabled={!manualCode.trim()}><Check size={16} /> Gunakan kode</button></div>
       </section>
     </div>
   );

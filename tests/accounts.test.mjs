@@ -316,17 +316,25 @@ test("unlabelled spools are charged before use with their class", async () => {
   const post=(action,data={},actor=admin)=>saveCenter(centerCommand({id:id(),branch,action,...data},actor),actor);
   await post("create"); await access(admin,coach.id,branch);
   await post("filamentOpening",{day:"2026-12-09",spools:[{brand:"Elegoo",color:"Hitam",grams:900},{brand:"Elegoo",color:"Biru",grams:100.5}]});
-  const use=(row,color,book,grams,purpose)=>({row,brand:"Elegoo",color,book,grams,purpose,note:"Sesi 4"});
+  const {codes}=await centerDetail(branch,admin);
+  assert.equal(codes.length,2); for(const code of codes) assert.match(code,/^[0-9A-F]{4}$/);
+  const use=(row,color,book,grams,purpose)=>({row,brand:"Elegoo",color,book,grams,purpose,note:"Sesi 4",code:codes[row-1]??"0000"});
+  // Coach wajib scan: tanpa kode, atau dengan kode gulungan lain, stok tidak berubah.
+  const bare={...use(1,"Hitam",900,5,"REGULAR"),code:undefined}, wrong=codes[0]==="0000"?"1111":"0000";
+  await assert.rejects(async()=>post("spool",bare,coach),/Scan label gulungan dahulu/);
+  await assert.rejects(post("spool",{...bare,code:wrong},coach),/CENTER_SCAN/);
+  assert.equal((await centerDetail(branch,coach)).snapshot.spools[0].grams,900);
   await post("spool",use(1,"Hitam",900,40.25,"WORKSHOP"),coach);
   await post("spool",use(1,"Hitam",859.75,9.75,"REGULAR"),coach);
   await post("spool",use(2,"Biru",100.5,100.5,"NON_CLASS"),coach);
   await assert.rejects(post("spool",use(1,"Hitam",900,10,"REGULAR"),coach),/CENTER_STALE/);
-  await assert.rejects(post("spool",use(9,"Hitam",900,10,"REGULAR"),coach),/CENTER_STALE/);
+  await assert.rejects(post("spool",use(9,"Hitam",900,10,"REGULAR"),admin),/CENTER_STALE/);
   assert.throws(()=>centerCommand({id:id(),branch,action:"spool",...use(1,"Hitam",850,851,"REGULAR")},coach),/melebihi/);
   assert.throws(()=>centerCommand({id:id(),branch,action:"spool",...use(1,"Hitam",850,5,"LAIN")},coach),/Workshop, Reguler/);
   const code=(await stock(admin)).code; await post("link",{code,row:2});
   await assert.rejects(post("spool",use(2,"Biru",10,1,"REGULAR"),coach),/CENTER_STALE/);
   const detail=await centerDetail(branch,coach);
+  assert.deepEqual(Array.from(detail.codes),Array.from(codes),"kode label tetap sama setelah gulungan dipakai");
   assert.deepEqual(Array.from(detail.snapshot.spools,s=>s.grams),[850,0]);
   assert.deepEqual(Array.from(detail.history.filter(h=>h.reason==="SPOOL_USED"),h=>[h.note,h.delta,h.balance]).sort((a,b)=>b[2]-a[2]),
     [["Workshop · Sesi 4",-40.25,859.75],["Reguler · Sesi 4",-9.75,850],["Nonkelas · Sesi 4",-100.5,0]]);
@@ -1249,4 +1257,20 @@ test("a request shows the center stock it would add to",()=>{
   assert.deepEqual(ask("FILAMENT","PLA BASIC Yellow 1 Kg"),{state:"UNKNOWN"});
   assert.equal(ask("PRODUCT","training kit").quantity,3);
   assert.equal(ask("GENERAL","Kotak"),null);
+});
+
+test("spool labels open exactly one spool of one center",()=>{
+  const {spoolLink,readSpoolCode,spoolProblem,labelSheet}=load("spool-label");
+  const read=(text,current)=>{const t=readSpoolCode(text,current);return t&&{...t};};
+  for(const target of [{branch:"BSD 2",row:7,code:"A3F9"},{branch:"CENTER A/B #1 & CO?",row:120,code:"0E12"}]) assert.deepEqual(read(spoolLink("https://erp.test",target)),target);
+  assert.deepEqual(read("#gulungan/BSD%202/7-A3F9"),{branch:"BSD 2",row:7,code:"A3F9"});
+  // Kode label yang diketik hanya berlaku untuk center yang sedang dibuka.
+  assert.deepEqual(read(" 12-a3f9 ","BSD 1"),{branch:"BSD 1",row:12,code:"A3F9"}); assert.equal(read("12-A3F9"),null);
+  for(const bad of ["","0","12","-1","7a","7-A3G9","#gulungan/BSD%202/7","FLM-0001","#gulungan/BSD%202/0","#gulungan/BSD%202/","#gulungan/%E0%A4%A/3","#gulungan//3","https://erp.test/#stok-center"]) assert.equal(read(bad,"BSD 1"),null,bad);
+  const data={linkedRows:[2],codes:["AAAA","BBBB","CCCC","DDDD"],snapshot:{spools:[{brand:"eSun",color:"Merah",grams:100},{brand:"eSun",color:"Biru",grams:100},{brand:"eSun",color:"Hijau",grams:0},{brand:"eSun",color:"Ungu",grams:0,deleted:true}]}};
+  assert.equal(spoolProblem(data,1),""); assert.equal(spoolProblem(data,1,"AAAA"),""); assert.match(spoolProblem(data,1,"BBBB"),/tidak cocok/);
+  assert.match(spoolProblem(data,2),/TIGOLAB/); assert.match(spoolProblem(data,3),/sudah habis/); assert.match(spoolProblem(data,4),/sudah dihapus/); assert.match(spoolProblem(data,5),/tidak ada/);
+  assert.match(spoolProblem({linkedRows:[],codes:[],snapshot:null},1),/tidak ada/);
+  const sheet=labelSheet([{row:7,code:"A3F9",color:"<b>Merah</b>",brand:"A&B",center:"BSD 2",qr:{size:9,path:"M4 4h1v1h-1z"}}],"roll");
+  assert.ok(sheet.includes("&#60;b&#62;Merah&#60;/b&#62;")&&sheet.includes("A&#38;B")&&sheet.includes("Kode 7-A3F9")&&sheet.includes("size:100mm 50mm"));
 });

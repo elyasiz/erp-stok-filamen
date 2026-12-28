@@ -2,6 +2,7 @@
 import { useState } from "react";
 import type { CenterDetail } from "@/lib/center-data";
 import { filamentColor } from "@/lib/filament-color";
+import { QrCode, ScanLine } from "lucide-react";
 
 const nf = new Intl.NumberFormat("id-ID");
 const filters = [["all","Semua"],["low","Hampir habis"],["empty","Habis"]] as const;
@@ -23,13 +24,15 @@ function Spool({number, color, grams}: {number: number; color: string; grams: nu
   </svg>;
 }
 
-export default function SpoolShelf({data, busy, onUse}: {data: CenterDetail; busy: boolean; onUse: (row: number) => void}) {
+export default function SpoolShelf({data, busy, onUse, onScan, onLabels}: {data: CenterDetail; busy: boolean; onUse?: (row: number) => void; onScan?: () => void; onLabels?: () => void}) {
   const [filter,setFilter] = useState<typeof filters[number][0]>("all"), [search,setSearch] = useState("");
   const spools = (data.snapshot?.spools ?? []).map((spool,i) => ({...spool,row:i+1,linked:data.linkedRows.includes(i+1)})).filter(s => !s.deleted);
   const inFilter = (s: typeof spools[number], key: string) => key === "all" || !s.linked && (key === "empty" ? s.grams <= 0 : s.grams > 0 && s.grams < 500);
   const visible = spools.filter(s => inFilter(s,filter) && (s.row + " " + s.brand + " " + s.color).toLowerCase().includes(search.toLowerCase()));
   return <section className="acc-panel">
-    <div className="acc-section-head"><div><h2>Gulungan di center</h2><p>Tulis nomor ini di spool supaya coach memilih gulungan yang benar.</p></div>
+    <div className="acc-section-head"><div><h2>Gulungan di center</h2><p>{onScan ? "Scan label QR di gulungan sebelum dipakai." : "Tempel label QR sesuai nomor ini. Coach wajib scan sebelum memakai."}</p></div>
+      {onScan && spools.some(s => !s.linked && s.grams > 0) && <button type="button" className="button primary" onClick={onScan}><ScanLine size={17}/>Scan untuk pakai</button>}
+      {onLabels && spools.some(s => !s.linked && s.grams > 0) && <button type="button" className="button secondary" onClick={onLabels}><QrCode size={17}/>Cetak label QR</button>}
       <input className="center-search" type="search" aria-label="Cari gulungan" placeholder="Cari warna atau nomor" value={search} onChange={e => setSearch(e.target.value)}/></div>
     <div className="center-chips" role="group" aria-label="Saring gulungan">{filters.map(([key,label]) =>
       <button key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}>{label} <b>{spools.filter(s => inFilter(s,key)).length}</b></button>)}</div>
@@ -37,7 +40,7 @@ export default function SpoolShelf({data, busy, onUse}: {data: CenterDetail; bus
       <Spool number={s.row} color={s.color} grams={s.grams}/>
       <div><strong>{s.color}</strong><small>{s.brand}</small>
         <p>{s.linked ? "Terhubung ke TIGOLAB" : s.grams <= 0 ? "Habis" : <><b>{nf.format(s.grams)} g</b>{s.grams < 500 && <span className="center-low">Hampir habis</span>}</>}</p>
-        {!s.linked && s.grams > 0 && <button className="center-mini" disabled={busy} aria-label={"Pakai gulungan " + s.row + " " + s.color} onClick={() => onUse(s.row)}>Pakai</button>}</div>
+        {onUse && !s.linked && s.grams > 0 && <button className="center-mini" disabled={busy} aria-label={"Pakai gulungan " + s.row + " " + s.color} onClick={() => onUse(s.row)}>Pakai</button>}</div>
     </li>)}</ul> : <p className="acc-empty">{spools.length ? "Tidak ada gulungan yang cocok." : "Belum ada gulungan di center ini."}</p>}
   </section>;
 }
