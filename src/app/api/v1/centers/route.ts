@@ -8,6 +8,8 @@ export const dynamic="force-dynamic";
 const conflicts:Record<string,string> = {
   CENTER_WEEK_DONE:"Rekap minggu ini sudah diisi untuk center ini. Muat ulang halaman.",
   CENTER_RECAP_STALE:"Stok berubah sejak formulir dibuka. Muat ulang, lalu periksa kembali sisanya.",
+  CARE_PRINTER:"Printer tidak ditemukan di center ini. Muat ulang halaman.",
+  PRINTER_BLOCKED:"Printer ini sedang bermasalah dan belum boleh dipakai. Pilih printer lain atau tunggu Admin.",
   CENTER_SCAN:"Kode label tidak cocok dengan gulungan ini. Scan ulang label gulungannya.",
   CENTER_SPOOL_SHORT:"Gram yang dipakai melebihi sisa gulungan.",
   ACCESSORY_OPENING_REQUIRED:"Admin perlu mengisi saldo awal perlengkapan center ini dahulu.",

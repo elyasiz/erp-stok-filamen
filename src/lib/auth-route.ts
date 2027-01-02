@@ -3,11 +3,11 @@ import { AccessError, assertSameOrigin, accessErrorResponse, cookieOptions, sess
 import { consumeAuthAttempt, revokeSession, sessionLifetime } from "./account-db";
 import type { AppUser } from "./account-types";
 
-export async function authInput(request: Request) {
+export async function authInput(request: Request, limit = 8192) {
   assertSameOrigin(request);
-  if (!request.headers.get("content-type")?.startsWith("application/json") || Number(request.headers.get("content-length")) > 8192) throw new AccessError(400, "Data tidak valid.");
+  if (!request.headers.get("content-type")?.startsWith("application/json") || Number(request.headers.get("content-length")) > limit) throw new AccessError(400, "Data tidak valid.");
   const raw = await request.text();
-  if (raw.length > 8192) throw new AccessError(400, "Data tidak valid.");
+  if (raw.length > limit) throw new AccessError(400, "Data tidak valid.");
   try {
     const data = JSON.parse(raw);
     if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error();

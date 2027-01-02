@@ -12,6 +12,8 @@ export type Outcome = "complete" | "cancel" | "fail";
 export type RecordedPlate = Plate & { printerName: string; outcome: Outcome; ended: number; closedBy: string };
 export type PrintData = Board & {
   revision: number; branch: string; now: number;
+  /** Keadaan perawatan per printer; kosong bila printernya siap dipakai. */
+  care: Record<string,{blocked: boolean; due: number}>;
   centers: {name: string; color: number; displayName: string | null}[]; history: RecordedPlate[];
 };
 /** Plate sekolah selalu berisi proyek murid (items); sisanya cetakan kelas di center. */

@@ -50,6 +50,7 @@
 .ph-state { background:#e1f7e8;color:#196539; }
 .ph-state.ph-violet { background:#e9ebff;color:#4653be; }
 .ph-late,.ph-amber { background:#fff0df;color:#92460b; }
+.ph-state.ph-blocked { background:#fde4e1;color:#98281d; }
 .ph-late { margin-top:7px; }
 .ph-free { text-align:right;margin-right:6px; }
 .ph-free strong,.ph-time strong { font-variant-numeric: tabular-nums;font-size:.96rem; }

@@ -1,5 +1,7 @@
+import { careVideo } from "./care";
+
 // Isi menu Panduan. Nama tombol harus sama persis dengan yang tampil di menunya.
-export type GuideView = "center" | "printing-school" | "printing-center" | "procurement";
+export type GuideView = "center" | "printing-school" | "printing-center" | "care" | "procurement";
 /** at = detik mulai di video; staff = hanya untuk Owner dan Admin. */
 export type GuideStep = { title: string; text: string; when?: string; at?: number; staff?: true };
 export type Guide = {
@@ -10,6 +12,7 @@ export type Guide = {
 };
 
 const video = { src: "/panduan/printing-hub.mp4", poster: "/panduan/printing-hub.jpg" };
+const careGuideVideo = { ...careVideo, start: 0 };
 const startQuestion = "Kenapa tombol Mulai belum ada?";
 
 export const guides: Guide[] = [
@@ -65,6 +68,28 @@ export const guides: Guide[] = [
       { ask: "Kenapa ada cetakan yang terkunci?", answer: "Printer yang sama sedang dipesan oleh Printing Hub Sekolah. Ubah cetakannya dari menu itu." },
       { ask: "Apakah stok filamen ikut berkurang?", answer: "Tidak. Catat pemakaiannya di Stok Center, bagian Pakai filamen." },
     ] },
+  { slug: "perawatan-printer", view: "care", title: "Perawatan Printer", ordered: false,
+    summary: "Jadwal merawat Bambu Lab A1 Combo, langkahnya, dan alat yang dibutuhkan.",
+    video: careGuideVideo,
+    steps: [
+      { when: "Setiap hari sebelum mencetak", title: "Cek harian", text: "Buka printernya, centang empat langkahnya, lalu tekan Selesai. Waktunya sekitar 2 menit.", at: 13.8 },
+      { when: "Setiap minggu", title: "Perawatan mingguan", text: "Cuci plate dengan sabun cuci piring, bersihkan kedua kipas, dan ambil sisa filamen di purge wiper.", at: 27.6 },
+      { when: "Setiap bulan", title: "Perawatan bulanan", text: "Beri oli di rel X dan kedua rel Y, lalu bersihkan hotend. Jangan pernah memakai grease di rel X. Dikerjakan coach yang sudah dilatih.", at: 51.8 },
+      { when: "Setiap 3 gulungan", title: "Cek pisau pemotong", text: "Jadwalnya dihitung dari catatan Pakai filamen, jadi pilih printer yang benar saat mencatat.", at: 88.6 },
+      { when: "Printer bermasalah", title: "Laporkan masalah", text: "Tekan Ada masalah, pilih masalahnya, dan tambahkan foto. Printer ditandai Jangan dipakai sampai Admin menyelesaikannya.", at: 98.6 },
+      { when: "Bahan hampir habis", title: "Alat dan bahan", text: "Ubah keadaannya menjadi Sedikit atau Habis, lalu tekan Ajukan barang.", at: 112.6 },
+      { when: "Setiap 3 bulan", title: "Perawatan 3 bulanan", text: "Beri grease di dua ulir Z dan oli di puli X dan Y. Penutup mesin perlu dibuka.", staff: true },
+      { when: "Setiap 6 gulungan", title: "Ganti selang PTFE", text: "Ganti selang di printer dan cek selang di AMS Lite.", staff: true },
+      { when: "Ada laporan masalah", title: "Selesaikan masalah", text: "Buka printernya, lihat foto, perbaiki, lalu tulis yang diperbaiki. Setelah itu printer bisa dipakai lagi.", staff: true },
+      { when: "Jadwal terlalu sering atau jarang", title: "Atur jadwal", text: "Di halaman Semua center, buka Atur jadwal. Perubahannya berlaku untuk semua center.", staff: true },
+      { when: "Perawatan sudah pernah dilakukan", title: "Isi tanggal lama", text: "Ubah Tanggal dikerjakan sebelum menekan Selesai, supaya jadwal berikutnya dihitung dari tanggal itu.", staff: true },
+    ],
+    questions: [
+      { ask: "Apa bedanya oli dan grease?", answer: "Oli itu cair, untuk rel X, rel Y, serta puli X dan Y. Grease itu kental, hanya untuk dua ulir Z." },
+      { ask: "Terlambat merawat, apakah printernya terkunci?", answer: "Tidak. Hanya muncul peringatan. Printer baru ditandai Jangan dipakai kalau ada laporan masalah." },
+      { ask: "Kenapa perawatan 3 bulanan tidak bisa saya selesaikan?", answer: "Perawatan itu membuka penutup mesin, jadi dikerjakan Owner, Admin, atau teknisi." },
+      { ask: "Bolehkah plate dibersihkan dengan alkohol?", answer: "Sebaiknya tidak. Cuci dengan air hangat dan sabun cuci piring, karena alkohol bisa menyebarkan minyak." },
+    ] },
   { slug: "pengadaan-barang", view: "procurement", title: "Pengadaan Barang", ordered: true,
     summary: "Meminta barang baru untuk center dan mencatat saat barangnya tiba.",
     steps: [
@@ -88,6 +113,7 @@ export const guides: Guide[] = [
 export type Routine = { when: string; task: string; slug: string };
 const coachRoutine: Routine[] = [
   { when: "Sebelum mencetak", task: "Catat filamen yang akan dipakai", slug: "stok-center" },
+  { when: "Setiap hari", task: "Cek printer sebelum dipakai", slug: "perawatan-printer" },
   { when: "Setiap Sabtu", task: "Isi rekap mingguan perlengkapan", slug: "stok-center" },
   { when: "Selesai kelas di sekolah", task: "Tandai file murid yang siap dicetak", slug: "printing-sekolah" },
   { when: "Kiriman tiba", task: "Catat penerimaan barang", slug: "pengadaan-barang" },
@@ -95,6 +121,7 @@ const coachRoutine: Routine[] = [
 const staffRoutine: Routine[] = [
   { when: "Ada pengajuan barang", task: "Setujui atau tolak, lalu catat pengirimannya", slug: "pengadaan-barang" },
   { when: "Ada hasil hitung stok", task: "Setujui atau tolak hasil opname", slug: "stok-center" },
+  { when: "Setiap 3 bulan", task: "Beri grease di ulir Z setiap printer", slug: "perawatan-printer" },
   { when: "Ada coach baru", task: "Tentukan center dan aksesnya", slug: "stok-center" },
   { when: "Ada printer baru", task: "Daftarkan di center tempat mesinnya berada", slug: "printing-center" },
 ];

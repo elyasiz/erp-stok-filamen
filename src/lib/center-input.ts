@@ -58,7 +58,7 @@ export function centerCommand(raw: Record<string, unknown>, actor: Actor) {
     if (grams <= 0 || grams > book) invalid("Gram yang dipakai harus lebih dari 0 dan tidak melebihi sisa gulungan.");
     return {...base,action:"spool" as const,row:amount(raw.row,1,"baris gulungan"),brand:field(raw.brand,"merek",100),color:field(raw.color,"warna",60),
       book,grams,purpose:raw.purpose as "WORKSHOP"|"REGULAR"|"NON_CLASS",note:field(raw.note,"nama kelas atau kegiatan",300,3),
-      ...(scanned ? {code:scanned} : {})};
+      ...(scanned ? {code:scanned} : {}), ...(raw.printerId ? {printerId:identifier(raw.printerId)} : {})};
   }
   if (raw.action === "low") return {...base,action:"low" as const,key:itemLabel(raw.key).toLowerCase(),active:raw.active!==false};
   if (raw.action === "count") {

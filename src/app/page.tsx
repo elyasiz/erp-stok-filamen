@@ -1,6 +1,6 @@
 "use client";
 
-import { BarChart3, Bell, BookOpen, Boxes, ChevronDown, CircleHelp, ClipboardCheck, ClipboardPenLine, Clock3, GraduationCap, History, LayoutDashboard, Menu, Package, PackagePlus, Plus, Printer, Scale, ScanBarcode, ScanLine, Settings, ShoppingCart, Users, X } from "lucide-react";
+import { BarChart3, Bell, BookOpen, Boxes, ChevronDown, CircleHelp, ClipboardCheck, ClipboardPenLine, Clock3, GraduationCap, History, LayoutDashboard, Menu, Package, PackagePlus, Plus, Printer, Scale, ScanBarcode, ScanLine, Settings, ShoppingCart, Users, Wrench, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import Image from "next/image";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -29,6 +29,7 @@ const navigation: Array<{ label: string; items: Array<{ label: string; icon: Luc
     items: [
       { label: "Printing Hub Sekolah", icon: GraduationCap, view: "printing-school" },
       { label: "Printing Hub Center", icon: Printer, view: "printing-center" },
+      { label: "Perawatan Printer", icon: Wrench, view: "care" },
       { label: "Pengadaan Barang", icon: ShoppingCart, view: "procurement" },
     ],
   },
@@ -150,7 +151,7 @@ function Sidebar({ open, activeView, onClose, onSelect, reports }: { reports: Re
   );
 }
 
-const viewHashes: Partial<Record<ViewId, string>> = { center: "#stok-center", "printing-school": "#printing-sekolah", "printing-center": "#printing-center", procurement: "#pengadaan-barang", guide: guideHash };
+const viewHashes: Partial<Record<ViewId, string>> = { center: "#stok-center", "printing-school": "#printing-sekolah", "printing-center": "#printing-center", care: "#perawatan-printer", procurement: "#pengadaan-barang", guide: guideHash };
 function viewFromHash(): ViewId {
   if (typeof window === "undefined") return "dashboard";
   if (window.location.hash === "#printing-hub") return "printing-school";
@@ -217,7 +218,7 @@ function Workspace() {
         </main>
       </div>
 
-      {!["printing-school", "printing-center", "center", "procurement", "guide"].includes(view) && canOpen(user, "usage-start") && <button className="mobile-scan" onClick={() => selectView("usage-start")} aria-label="Mulai scan barcode"><Plus size={19} /><ScanBarcode size={21} /></button>}
+      {!["printing-school", "printing-center", "care", "center", "procurement", "guide"].includes(view) && canOpen(user, "usage-start") && <button className="mobile-scan" onClick={() => selectView("usage-start")} aria-label="Mulai scan barcode"><Plus size={19} /><ScanBarcode size={21} /></button>}
     </div>
   );
 }

@@ -1,13 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { ArrowLeft, ArrowRight, GraduationCap, Package, Play, Printer, ShoppingCart, type LucideIcon } from "lucide-react";
+import { ArrowLeft, ArrowRight, GraduationCap, Package, Play, Printer, ShoppingCart, Wrench, type LucideIcon } from "lucide-react";
 import { isStaff } from "@/lib/account-types";
 import { guideFromHash, guideHash, guides, guideSteps, routines, type Guide, type GuideView as MenuView } from "@/lib/guide-data";
 import { useAuth } from "./auth-provider";
 import "./guide.css";
 
-const icons: Record<MenuView, LucideIcon> = { center: Package, "printing-school": GraduationCap, "printing-center": Printer, procurement: ShoppingCart };
+const icons: Record<MenuView, LucideIcon> = { center: Package, "printing-school": GraduationCap, "printing-center": Printer, care: Wrench, procurement: ShoppingCart };
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
 const link = (slug: string) => `${guideHash}/${slug}`;
 

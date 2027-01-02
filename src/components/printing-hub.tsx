@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Check, CircleAlert, Clock3, GraduationCap, History, Layers3, ListOrdered, Lock, MapPin, Pencil, Play, Plus, Printer, RefreshCw, RotateCcw, Settings2, Timer, X } from "lucide-react";
+import { Check, CircleAlert, Clock3, GraduationCap, History, Layers3, ListOrdered, Lock, MapPin, Pencil, Play, Plus, Printer, RefreshCw, RotateCcw, Settings2, Timer, Wrench, X } from "lucide-react";
 import { useAuth } from "./auth-provider";
 import { isStaff } from "@/lib/account-types";
 import { centerLabel } from "@/lib/center-data";
@@ -86,18 +86,20 @@ function OtherRow({slot,now}:{slot:Slot;now:number}) {
   </div>;
 }
 
-function PrinterPanel({plan, later, staff, deadlines, go, ...controls}: Controls & { plan: ReturnType<typeof schedule>; later: boolean; staff: boolean; deadlines:Map<string,string>; go:(page:Page)=>void }) {
+function PrinterPanel({plan, care, later, staff, deadlines, go, ...controls}: Controls & { care: PrintData["care"][string] | undefined; plan: ReturnType<typeof schedule>; later: boolean; staff: boolean; deadlines:Map<string,string>; go:(page:Page)=>void }) {
   const {printer,slots,active,free,canStart} = plan;
   const {open, now, busy, side} = controls;
   const own = slots.filter(s=>sideOf(s.job)===side), waiting = own.filter(s=>s.job.started===null).length, others = slots.length-own.length;
   const cooling = !active && (printer.lastEnd ?? 0) + printer.gap*MINUTE > now;
   const over = active && slots[0].end<=now;
-  const state = over ? "Cek printer" : active ? "Mencetak" : cooling ? "Jeda" : "Siap";
+  const blocked = !!care?.blocked;
+  const state = blocked ? "Jangan dipakai" : over ? "Cek printer" : active ? "Mencetak" : cooling ? "Jeda" : "Siap";
   return <section className="ph-panel">
     <header className="ph-head">
       <span className="ph-machine"><Printer size={23}/></span>
       <div className="ph-name">
-        <div><h3>{printer.name}</h3><span className={`ph-state ${over || cooling ? "ph-amber" : active ? "ph-violet" : ""}`}>{state}</span></div>
+        <div><h3>{printer.name}</h3><span className={`ph-state ${blocked ? "ph-blocked" : over || cooling ? "ph-amber" : active ? "ph-violet" : ""}`}>{state}</span></div>
+        {(blocked || !!care?.due) && <a className="ph-link" href="#perawatan-printer"><Wrench size={14}/>{blocked ? "Lihat masalahnya" : "Waktunya dirawat"}</a>}
         <p>{waiting} menunggu{others>0 && ", "+others+" cetakan "+sides[side==="school"?"center":"school"].name}. Jeda {printer.gap} menit</p>
       </div>
       <div className="ph-free">
@@ -109,7 +111,7 @@ function PrinterPanel({plan, later, staff, deadlines, go, ...controls}: Controls
         {side==="center" && <button className="ph-icon" disabled={busy} aria-label={"Tambah cetakan ke "+printer.name} onClick={()=>open({kind:"plate",printerId:printer.id})}><Plus size={19}/></button>}
       </div>
     </header>
-    {slots.map((slot,i)=>later && (!slot.late || sideOf(slot.job)!==side) ? null : sideOf(slot.job)!==side ? <OtherRow key={slot.job.id} slot={slot} now={now}/> : <SlotRow {...controls} machine={printer.name} due={deadlines.get(slot.job.items?.[0]??"")} slot={slot} key={slot.job.id} position={i} canStart={canStart && i===0}
+    {slots.map((slot,i)=>later && (!slot.late || sideOf(slot.job)!==side) ? null : sideOf(slot.job)!==side ? <OtherRow key={slot.job.id} slot={slot} now={now}/> : <SlotRow {...controls} machine={printer.name} due={deadlines.get(slot.job.items?.[0]??"")} slot={slot} key={slot.job.id} position={i} canStart={canStart && i===0 && !blocked}
       canPrioritize={i>0 && slots[i-1].job.started===null && release(slot.job)<=slots[i-1].start}/>)}
     {!slots.length && <div className="ph-idle"><span>Belum ada cetakan.</span>{side==="center"?<button className="ph-link" disabled={busy} onClick={()=>open({kind:"plate",printerId:printer.id})}>Tambah cetakan</button>:<button className="ph-link" onClick={()=>go("projects")}>Pilih proyek siap cetak</button>}</div>}
   </section>;
@@ -163,7 +165,7 @@ function HubContent({board,staff,tab,changeTab,go,...controls}: Controls & {
       tab===1 && late===0 ? <div className="ph-empty"><Check/><h2>Tidak ada cetakan setelah kelas</h2></div> : <>
         {tab===1 && <p className="ph-small">Termasuk plate yang masih berjalan saat kelas berakhir. Urutan tetap mengikuti antrean lengkap tiap printer.</p>}
         {plans.filter(p=>!tab || p.slots.some(s=>s.late && sideOf(s.job)===side)).map(plan=>
-          <PrinterPanel {...controls} go={go} deadlines={deadlines} key={plan.printer.id} staff={staff} plan={plan} later={tab===1}/>)}
+          <PrinterPanel {...controls} care={board.care[plan.printer.id]} go={go} deadlines={deadlines} key={plan.printer.id} staff={staff} plan={plan} later={tab===1}/>)}
       </>}
     <p className="ph-help"><Timer size={16}/>Waktu dalam WIB. Coach memulai dan menutup timer secara manual. ERP tidak mengendalikan mesin.</p>
   </>;
