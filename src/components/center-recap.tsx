@@ -46,6 +46,7 @@ export function SpoolUsage({data, staff, busy, save, start, onScan}: { data: Cen
   // Diperiksa sekali saat form dibuka, supaya gulungan yang baru saja dihabiskan tidak dilaporkan sebagai masalah.
   const [problem,setProblem] = useState(() => start ? spoolProblem(data,start.row,start.code) : "");
   const [row,setRow] = useState(start && !problem ? String(start.row) : ""), [grams,setGrams] = useState("");
+  const ready = data.printers.filter(p => !p.blocked);
   const spools = (data.snapshot?.spools ?? []).map((spool,i) => ({...spool,row:i+1})).filter(s => !s.deleted && s.grams > 0 && !data.linkedRows.includes(s.row));
   const spool = spools.find(s => String(s.row) === row), used = Number(grams);
   return <>
@@ -58,13 +59,14 @@ export function SpoolUsage({data, staff, busy, save, start, onScan}: { data: Cen
       e.preventDefault();
       if (!spool) return;
       const form = e.currentTarget, f = new FormData(form);
-      if (await save({action:"spool",row:spool.row,brand:spool.brand,color:spool.color,book:spool.grams,grams:used,purpose:f.get("purpose"),note:f.get("note"),...(staff ? {} : {code:start?.code})},"Pemakaian filamen tercatat.")) {
+      if (await save({action:"spool",row:spool.row,brand:spool.brand,color:spool.color,book:spool.grams,grams:used,purpose:f.get("purpose"),note:f.get("note"),...(staff ? {} : {code:start?.code}),...(f.get("printer") ? {printerId:f.get("printer")} : {})},"Pemakaian filamen tercatat.")) {
         form.reset(); setRow(""); setGrams("");
       }
     }}>
       {staff && <label>Gulungan<select required value={row} onChange={e => {setRow(e.target.value);setProblem("");}}><option value="">Pilih gulungan</option>{spools.map(s => <option key={s.row} value={s.row}>{s.row}. {s.brand} {s.color} · sisa {nf.format(s.grams)} g</option>)}</select></label>}
       <div className="acc-columns"><label>Perkiraan pemakaian dari Bambu Studio (g)<input type="number" required min="0.01" max={spool?.grams} step="0.01" value={grams} onChange={e => setGrams(e.target.value)}/></label>
         <label>Dipakai untuk<select name="purpose" required defaultValue=""><option value="">Pilih kelas</option><option value="WORKSHOP">Workshop</option><option value="REGULAR">Reguler</option><option value="NON_CLASS">Nonkelas</option></select></label></div>
+      {data.printers.length > 0 && <label>Printer yang dipakai<select name="printer" required defaultValue={ready.length === 1 ? ready[0].id : ""}><option value="">Pilih printer</option>{data.printers.map(p => <option key={p.id} value={p.id} disabled={p.blocked}>{p.name}{p.blocked ? " (sedang bermasalah)" : ""}</option>)}</select></label>}
       <label>Nama kelas atau kegiatan<input name="note" required minLength={3} maxLength={300}/></label>
       {spool && used > 0 && <p role="status">{used > spool.grams ? "Melebihi sisa gulungan." : "Sisa setelah dipakai "+nf.format(Math.round((spool.grams-used)*100)/100)+" g"}</p>}
       <button className="button primary" disabled={busy}>Simpan pemakaian filamen</button>

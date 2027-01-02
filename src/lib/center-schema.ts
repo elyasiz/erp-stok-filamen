@@ -4,6 +4,7 @@ import { ensureProductSchema } from "./center-products";
 import { ensureUsageSchema } from "./usage-db";
 import { ensureAccountSchema } from "./account-db";
 import { centerItemFunction } from "./center-items";
+import { careTables } from "./care-schema";
 import { receiveSpoolsFunction, useSpoolFunction, weeklyRecapFunction } from "./center-usage";
 
 let ready: Promise<void> | null = null;
@@ -74,6 +75,7 @@ export function ensureCenterSchema() {
       sql`create or replace trigger center_remove_spool before delete on inventory_items for each row execute function tidigo_center_grams()`,
       sql`create or replace function tidigo_center_assert(ok boolean, msg text) returns void language plpgsql as $$
         begin if ok is not true then raise exception '%', msg; end if; end $$`,
+      ...careTables(sql),
       centerItemFunction(sql),
       weeklyRecapFunction(sql),
       useSpoolFunction(sql),

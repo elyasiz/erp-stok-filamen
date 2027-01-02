@@ -1136,7 +1136,7 @@ test("Coach quick recap saves one folder, supports late files and never reproces
 
 test("Panduan follows the role and opens the page that is on screen", () => {
   const {guides,guideSteps,guideLink,guideFromHash,isGuideHash,routines}=load("guide-data");
-  assert.deepEqual(Array.from(guides,g=>g.view),["center","printing-school","printing-center","procurement"]);
+  assert.deepEqual(Array.from(guides,g=>g.view),["center","printing-school","printing-center","care","procurement"]);
   for(const guide of guides){
     assert.ok(guideSteps(guide,false).every(step=>!step.staff));
     assert.ok(guideSteps(guide,true).length>guideSteps(guide,false).length);
@@ -1273,4 +1273,79 @@ test("spool labels open exactly one spool of one center",()=>{
   assert.match(spoolProblem({linkedRows:[],codes:[],snapshot:null},1),/tidak ada/);
   const sheet=labelSheet([{row:7,code:"A3F9",color:"<b>Merah</b>",brand:"A&B",center:"BSD 2",qr:{size:9,path:"M4 4h1v1h-1z"}}],"roll");
   assert.ok(sheet.includes("&#60;b&#62;Merah&#60;/b&#62;")&&sheet.includes("A&#38;B")&&sheet.includes("Kode 7-A3F9")&&sheet.includes("size:100mm 50mm"));
+});
+
+test("printer care follows each printer's schedule, roles and problem reports", async () => {
+  const admin=(await owner()).user, branch="CENTER RAWAT", id=nodeCrypto.randomUUID;
+  const {saveCenter,centerDetail}=load("center-db"), {centerCommand}=load("center-input");
+  const {readPrinting,writePrinting}=load("printing-db"), {readCare,saveCare,readCarePhoto}=load("care-db"), {careCommand}=load("care-input");
+  const coach=await addUser(admin,"rawat@tidigo.test"), outsider=await addUser(admin,"luar@tidigo.test");
+  const center=(action,data={},actor=admin)=>saveCenter(centerCommand({id:id(),branch,action,...data},actor),actor);
+  const care=(action,data={},actor=coach,key=id())=>saveCare(careCommand({id:key,branch,action,...data},actor),actor);
+  const print=async(action,data={},actor=admin)=>{const key=id(), {revision}=await readPrinting(actor,branch); await writePrinting(actor,{id:key,branch,revision,action,...data}); return key;};
+  await center("create"); await access(admin,coach.id,branch);
+  const one=await print("printer",{name:"A1 Satu",gap:0}), two=await print("printer",{name:"A1 Dua",gap:0});
+  const look=async(actor=coach)=>{const data=await readCare(actor,branch); return {data,center:data.centers.find(c=>c.name===branch)};};
+  const status=async(printer,key)=>(await look()).center.printers.find(p=>p.id===printer).tasks.find(t=>t.key===key);
+  // Coach langsung masuk center-nya; akun lain ditolak.
+  assert.equal((await readCare(coach,null)).branch,branch);
+  await assert.rejects(readCare(outsider,branch),/tidak tersedia/);
+  await assert.rejects(care("done",{printerId:one,task:"weekly"},outsider),/tidak tersedia/);
+  assert.equal((await status(one,"weekly")).state,"DUE");
+  const key=id(); await care("done",{printerId:one,task:"weekly"},coach,key); await care("done",{printerId:one,task:"weekly"},coach,key);
+  assert.equal((await status(one,"weekly")).state,"OK"); assert.equal((await status(two,"weekly")).state,"DUE","jadwal tiap printer terpisah");
+  await assert.rejects(care("done",{printerId:one,task:"weekly"}),/sudah dicatat/);
+  await assert.rejects(care("done",{printerId:id(),task:"weekly"}),/tidak ditemukan/);
+  await assert.rejects(async()=>care("done",{printerId:one,task:"quarterly"}),/Owner atau Admin/);
+  await assert.rejects(async()=>care("done",{printerId:one,task:"monthly",day:"2026-01-01"}),/Owner atau Admin/);
+  // Admin mengisi tanggal lama, lalu perawatannya terlambat.
+  const {addDays}=load("care"), today=load("accessory-data").jakartaDay();
+  await care("done",{printerId:one,task:"monthly",day:addDays(today,-34)},admin);
+  assert.deepEqual([(await status(one,"monthly")).state,(await status(one,"monthly")).lateDays],["LATE",4]);
+  await care("interval",{task:"monthly",every:60},admin); assert.equal((await status(one,"monthly")).state,"OK");
+  await assert.rejects(async()=>care("interval",{task:"monthly",every:60},coach),/Owner atau Admin/);
+  await db.query("delete from care_intervals");
+  // Jadwal per gulungan dihitung dari Pakai filamen sejak perawatan terakhir.
+  await center("filamentOpening",{day:"2026-12-09",spools:[{brand:"Elegoo",color:"Hitam",grams:9000}]});
+  await care("done",{printerId:one,task:"cutter"});
+  const {codes}=await centerDetail(branch,coach), use=(book,grams,printerId)=>center("spool",{row:1,brand:"Elegoo",color:"Hitam",book,grams,purpose:"REGULAR",note:"Sesi 1",code:codes[0],printerId},coach);
+  await use(9000,2999,one); await use(6001,1,two); assert.equal((await status(one,"cutter")).state,"OK"); assert.equal((await status(one,"cutter")).grams,2999);
+  await use(6000,1,one); assert.equal((await status(one,"cutter")).state,"DUE");
+  await assert.rejects(use(5999,1,id()),/CARE_PRINTER/);
+  // Laporan masalah menahan printer itu saja sampai Admin menyelesaikannya.
+  const jpeg="data:image/jpeg;base64,"+Buffer.from([0xff,0xd8,0xff,0xe0,1,2,3]).toString("base64"), report=id();
+  await assert.rejects(async()=>care("problem",{printerId:one,problem:"Filamen macet",photo:"data:image/svg+xml;base64,AAAA"}),/tidak bisa dibaca/);
+  await care("problem",{printerId:one,problem:"Filamen macet",note:"Di AMS",photo:jpeg},coach,report);
+  await assert.rejects(care("problem",{printerId:one,problem:"Filamen macet"}),/sudah dilaporkan/);
+  const stuck=(await look()).center.printers.find(p=>p.id===one).problem;
+  assert.deepEqual([stuck.kind,stuck.note,stuck.photo],["Filamen macet","Di AMS",true]);
+  assert.equal((await readCarePhoto(coach,report)).length,7); await assert.rejects(readCarePhoto(outsider,report),/tidak ditemukan/);
+  await assert.rejects(use(5999,1,one),/PRINTER_BLOCKED/);
+  const now=Date.now(), plate={project:"Uji",students:"A",session:"",ready:now-1000,classEnd:now+3600000,minutes:10,afterClass:false,note:""};
+  const a=await print("plate",{...plate,printerId:one}), b=await print("plate",{...plate,printerId:two});
+  await assert.rejects(print("start",{target:a}),/sedang bermasalah/); await print("start",{target:b});
+  assert.equal((await readPrinting(coach,branch)).care[one].blocked,true); assert.equal((await centerDetail(branch,coach)).printers.find(p=>p.id===two).blocked,false);
+  await assert.rejects(async()=>care("resolve",{printerId:one,note:"Dibersihkan"},coach),/Owner atau Admin/);
+  await care("resolve",{printerId:one,note:"Selang diganti"},admin); await assert.rejects(care("resolve",{printerId:one,note:"Lagi"},admin),/sudah diselesaikan/);
+  await print("start",{target:a});
+  // Alat yang belum dimiliki center tidak dijadwalkan.
+  await care("tool",{item:"purifier",state:"OUT"}); await care("tool",{item:"oil",state:"LOW"}); await assert.rejects(async()=>care("tool",{item:"apar",state:"LOW"}),/keadaan alat/);
+  const last=await look(admin); assert.ok(!last.center.place.some(t=>t.key==="purifier")&&last.center.place.some(t=>t.key==="apar"));
+  assert.equal(last.data.history.filter(h=>h.kind==="RESOLVED").length,1);
+  await care("done",{task:"storage"}); assert.equal((await look()).center.place.find(t=>t.key==="storage").state,"OK");
+});
+
+test("care dates count from Jakarta days and daily checks are never late",()=>{
+  const {careStatus,careTask,careTasks,careTools,everyLabel,careAttention}=load("care");
+  const at=text=>({at:new Date(text).toISOString(),actor:"A"}), weekly=careTask("weekly"), daily=careTask("daily");
+  assert.equal(careStatus(weekly,7,at("2026-12-31T23:30:00+07:00"),0,"2027-01-06").state,"OK");
+  assert.equal(careStatus(weekly,7,at("2026-12-31T23:30:00+07:00"),0,"2027-01-07").state,"DUE");
+  assert.equal(careStatus(weekly,7,at("2026-12-31T23:30:00+07:00"),0,"2027-01-09").lateDays,2);
+  assert.equal(careStatus(daily,1,at("2026-12-31T08:00:00+07:00"),0,"2026-12-31").state,"OK");
+  assert.deepEqual([careStatus(daily,1,at("2026-12-20T08:00:00+07:00"),0,"2026-12-31").state,careStatus(daily,1,at("2026-12-20T08:00:00+07:00"),0,"2026-12-31").lateDays],["DUE",0]);
+  assert.equal(careAttention([careStatus(daily,1,null,0,"2026-12-31"),careStatus(careTask("quarterly"),90,null,0,"2026-12-31")],false).length,0);
+  assert.equal(everyLabel(weekly,90),"Setiap 3 bulan");
+  assert.equal(new Set(careTasks.map(t=>t.key)).size,careTasks.length); assert.equal(new Set(careTools.map(t=>t.key)).size,careTools.length);
+  // Grease tidak pernah muncul sebagai pelumas di perawatan yang dikerjakan coach.
+  assert.ok(careTasks.filter(t=>!t.staff).every(t=>t.steps.every(s=>s.lube!=="grease")));
 });

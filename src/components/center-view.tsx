@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Boxes, CalendarCheck, Layers, Package, PackagePlus, ClipboardCheck, ClipboardList, Disc3, History, MapPin, LayoutDashboard, Truck, X } from "lucide-react";
+import { Boxes, CalendarCheck, Layers, Package, PackagePlus, ClipboardCheck, ClipboardList, Disc3, History, MapPin, LayoutDashboard, Truck, Wrench, X } from "lucide-react";
 import { useAuth } from "./auth-provider";
 import { isStaff } from "@/lib/account-types";
 import { attentionRows, centerLabel, classNeeds, recapRows, recapWeek, stockCategories, type Directory, type CenterDetail, type CenterStock } from "@/lib/center-data";
@@ -108,6 +108,7 @@ export default function CenterView(){
   const visibleStock=data?.stock.filter(s=>s.kind===category && stockName(s).toLowerCase().includes(search.toLowerCase()))??[];
   const needs=data?classNeeds(data):[];
   const week=recapWeek(), recapDue=!!data?.ready && accessories.length>0 && (data.recap?.week??"")<week.start;
+  const careDue=data?.printers.filter(p=>p.blocked||p.due>0)??[];
   const last=data?.counts.filter(r=>r.state==="APPROVED").sort((a,b)=>b.at.localeCompare(a.at))[0];
   return <div className="acc-workspace center-workspace"><div className="module-heading"><h1>Stok Center</h1>
     {!staff && dir?.branches.length===1 ? <CenterTag color={tone(selected)}>{displayName(selected)}</CenterTag> : (staff || (dir?.branches.length??0)>1) && <label className={"acc-branch center-pick"+centerTone(tone(selected))}><MapPin size={17}/>Center<select aria-label="Pilih center" disabled={busy} value={selected} onChange={e=>choose(e.target.value)}>{staff && <option value="">Semua center</option>}{dir?.branches.map(b=><option key={b.name} value={b.name}>{displayName(b.name)}</option>)}</select></label>}</div>
@@ -125,6 +126,7 @@ export default function CenterView(){
     {data && <div key={selected} className="center-sections">
     <nav ref={nav} className="acc-tabs" aria-label="Bagian stok center">{tabs.map(([title,Icon])=><button key={title} aria-current={tab===title?"page":undefined} className={tab===title?"active":""} onClick={()=>{setTab(title);setAction("");setSearch("");setLabels(false);}}><Icon size={16}/>{title}</button>)}</nav>
     {tab==="Ringkasan" && <>{recapDue && action!=="Rekap mingguan" && <div className="center-recap-due" role="status"><span><strong>Rekap perlengkapan {week.label} belum diisi.</strong> Hitung sisa barang di rak, pemakaiannya dihitung otomatis.</span><button className="button primary" onClick={()=>start("Rekap mingguan")}>Isi rekap</button></div>}
+      {careDue.length>0 && <p className="center-care"><Wrench size={18}/><span>{careDue.some(p=>p.blocked) ? careDue.filter(p=>p.blocked).map(p=>p.name).join(", ")+" sedang bermasalah dan belum boleh dipakai." : careDue.length===1 ? careDue[0].name+" waktunya dirawat." : careDue.length+" printer waktunya dirawat."}</span><a className="acc-text" href="#perawatan-printer">Buka Perawatan Printer</a></p>}
       <div className="center-actions" role="group" aria-label="Catat kegiatan center">{actions.map(([name,Icon,hint])=><button key={name} aria-pressed={action===name} onClick={()=>action===name?setAction(""):start(name)}><Icon size={20}/><strong>{name}</strong><small>{hint}</small></button>)}</div>
       {action && <div className="center-action-panel" ref={panel}>{(action==="Terima kiriman"||action==="Ajukan barang") ? <ProcurementView onChanged={()=>setRev(v=>v+1)} key={action+selected+(ask?.label??"")} initialItem={ask} fixedCenter={selected} initialAction={action==="Ajukan barang"?"submit":"receive"}/>
         : <section className="acc-panel"><div className="acc-section-head"><h2>{action}</h2><button className="acc-icon" aria-label="Tutup" onClick={()=>setAction("")}><X size={18}/></button></div>{action==="Pakai filamen" && <SpoolUsage key={turn} start={spool} staff={staff} data={data} busy={busy} save={save} onScan={()=>setScanning(true)}/>}

@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import JsBarcode from "jsbarcode";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import CareView from "./care-view";
 import ReceiptView, { CameraBarcodeScanner } from "./receipt-view";
 import CompleteUsageView from "./complete-usage-view";
 import ReportsView from "./reports-view";
@@ -45,6 +46,7 @@ export type ViewId =
   | "center"
   | "printing-school"
   | "printing-center"
+  | "care"
   | "procurement"
   | "guide"
   | "receipt"
@@ -589,6 +591,7 @@ function SettingsView() {
 export function ModuleView({ view, onNavigate, usageSessionId, reports }: { reports: ReportState; view: ViewId; onNavigate: NavigateView; usageSessionId: string | null }) {
   if (view === "center") return <CenterView />;
   if (view === "printing-school" || view === "printing-center") return <PrintingHub key={view} side={view === "printing-school" ? "school" : "center"} />;
+  if (view === "care") return <CareView />;
   if (view === "inventory") return <InventoryView />;
   if (view === "procurement") return <ProcurementView />;
   if (view === "guide") return <GuideView onNavigate={onNavigate} />;

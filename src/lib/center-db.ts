@@ -3,6 +3,8 @@ import { accountSql } from "./audit-db";
 import { isStaff, type Actor } from "./account-types";
 import { AccessoryError } from "./accessory-input";
 import { needLabel, type CenterCount, type CenterDetail, type CenterEvent, type CenterStock, type Directory } from "./center-data";
+import { careAttention } from "./care";
+import { careState } from "./care-db";
 import type { centerCommand } from "./center-input";
 import { ensureCenterSchema } from "./center-schema";
 
@@ -30,6 +32,11 @@ export async function centerDirectory(actor: Actor): Promise<Directory> {
       from app_users u left join center_coaches c on c.user_id=u.id where ${staff} and u.role='COACH' and u.status='ACTIVE' order by u.name`
   ]);
   return {branches:branches as Directory["branches"],coaches:coaches as Directory["coaches"]};
+}
+/** Printer center beserta pengingat perawatannya, untuk Stok Center dan Printing Hub. */
+export async function centerPrinters(branch:string,actor:Actor) {
+  const {centers}=await careState([branch]);
+  return (centers.get(branch)?.printers ?? []).map(p=>({id:p.id,name:p.name,blocked:!!p.problem,due:careAttention(p.tasks,isStaff(actor)).length}));
 }
 export async function centerDetail(branch:string,actor:Actor):Promise<CenterDetail> {
   await ensureCenterSchema();
@@ -71,7 +78,7 @@ export async function centerDetail(branch:string,actor:Actor):Promise<CenterDeta
     sql`select r.week::text,c.actor_name actor,c.at from center_recaps r join center_commands c on c.id=r.command_id where r.branch=${branch} order by r.week desc limit 1`,
     sql`select item_key key,actor_name actor,at from tidigo_low_items where branch=${branch}`
   ],{isolationLevel:"RepeatableRead",readOnly:true});
-  return {stock:stock as CenterStock[],counts:counts as CenterCount[],history:history as CenterEvent[],ready:info[0].ready,shipping:info[0].shipping,snapshot:info[0].snapshot,linkedRows:linked.map(r=>r.source_row),codes:info[0].codes,needs:needs as CenterDetail["needs"],recap:(recaps[0] as CenterDetail["recap"]) ?? null,low:low as CenterDetail["low"]};
+  return {stock:stock as CenterStock[],counts:counts as CenterCount[],history:history as CenterEvent[],ready:info[0].ready,shipping:info[0].shipping,snapshot:info[0].snapshot,linkedRows:linked.map(r=>r.source_row),codes:info[0].codes,printers:await centerPrinters(branch,actor),needs:needs as CenterDetail["needs"],recap:(recaps[0] as CenterDetail["recap"]) ?? null,low:low as CenterDetail["low"]};
 }
 
 export async function saveCenter(cmd:ReturnType<typeof centerCommand>,actor:Actor) {
@@ -137,6 +144,8 @@ export async function saveCenter(cmd:ReturnType<typeof centerCommand>,actor:Acto
   if(cmd.action==="recap") q.push(sql`select tidigo_weekly_recap(${id})`);
   // Coach wajib scan: kode dari label harus cocok dengan gulungannya.
   if(cmd.action==="spool" && !isStaff(actor)) q.push(sql`select tidigo_center_assert(tidigo_spool_code(${branch},${cmd.row}::int)=${cmd.code ?? ""},'CENTER_SCAN')`);
+  if(cmd.action==="spool" && cmd.printerId) q.push(sql`select tidigo_center_assert(tidigo_center_printer(${branch},${cmd.printerId}),'CARE_PRINTER')`,
+    sql`select tidigo_center_assert(not tidigo_printer_blocked(${branch},${cmd.printerId}),'PRINTER_BLOCKED')`);
   if(cmd.action==="spool") q.push(sql`select tidigo_use_spool(${id})`);
   if(cmd.action==="low") q.push(cmd.active ? sql`with saved as (insert into center_low_reports(branch,item_key,actor_name)
       select distinct branch,tidigo_need_key(item_key),${actor.name} from accessory_balances where branch=${branch} and tidigo_need_key(item_key)=${cmd.key} and not archived
